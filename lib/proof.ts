@@ -1,37 +1,63 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { unstable_cache } from "next/cache";
 import { keccak256, toBytes } from "viem";
-import { RPC_URL, deployBlock, factoryAddress } from "./config";
+import { RPC_URL, demoVaultAddress, deployBlock, factoryAddress } from "./config";
+import { okxTx, oklinkTx } from "./explorer";
+import { isVetoAccount, readVault } from "./vault-read";
 
 export const DAY_ONE_PROOF = [
   {
-    label: "Day 1 PQ signature check",
+    label: "Day 1 precompile check: valid ML-DSA-65 signature",
+    summary: "Standalone verifier accepted a known ML-DSA-65 signature. This is not a vault factory event.",
     hash: "0x84d321d070390e9508241280b70959f6c2582394ae8e6e211235befa23f9151e",
-    url: "https://www.oklink.com/xlayer/tx/0x84d321d070390e9508241280b70959f6c2582394ae8e6e211235befa23f9151e",
+    url: oklinkTx("0x84d321d070390e9508241280b70959f6c2582394ae8e6e211235befa23f9151e"),
+    fallbackUrl: okxTx("0x84d321d070390e9508241280b70959f6c2582394ae8e6e211235befa23f9151e"),
   },
   {
-    label: "Day 1 protected swap",
+    label: "Day 1 precompile check: tampered ML-DSA-65 signature",
+    summary: "Standalone verifier recorded a failed check. The transaction did not revert.",
+    hash: "0xb67ffbbec3f6e17c126a59a6c544227424f3062664fac1aedabb1f8d7251ab96",
+    url: oklinkTx("0xb67ffbbec3f6e17c126a59a6c544227424f3062664fac1aedabb1f8d7251ab96"),
+    fallbackUrl: okxTx("0xb67ffbbec3f6e17c126a59a6c544227424f3062664fac1aedabb1f8d7251ab96"),
+  },
+  {
+    label: "Day 1 standalone protected swap",
+    summary: "Day 1 test account swapped 0.0005 OKB for Quantum Cat. This was not a factory vault.",
     hash: "0x42bba6653c328ad9c166e4f249e557ecd1a14ab7ac214f4b146d2df900ef1fd3",
-    url: "https://www.oklink.com/xlayer/tx/0x42bba6653c328ad9c166e4f249e557ecd1a14ab7ac214f4b146d2df900ef1fd3",
+    url: oklinkTx("0x42bba6653c328ad9c166e4f249e557ecd1a14ab7ac214f4b146d2df900ef1fd3"),
+    fallbackUrl: okxTx("0x42bba6653c328ad9c166e4f249e557ecd1a14ab7ac214f4b146d2df900ef1fd3"),
   },
 ];
 
+export type DemoVaultProof = {
+  address: string;
+  label: string;
+  owner: string;
+  balanceWei: string | null;
+  url: string;
+  fallbackUrl: string;
+};
+
 export type ProofStats = {
   live: boolean;
+  vaults: number | null;
+  users: number | null;
   pqOwnerTx: number | null;
   refusals: number | null;
   protectedSwaps: number | null;
   feesWei: string | null;
   note: string;
+  factoryNote: string;
   fromBlock?: number;
   scannedBlock?: number;
   latestBlock?: number;
   updatedAt?: string;
   dayOne: typeof DAY_ONE_PROOF;
+  demoVault: DemoVaultProof | null;
 };
 
 type Counts = { refusals: number; swaps: number; ownerActions: number; fees: string };
-type Log = { data: string; topics?: string[]; removed?: boolean };
+type Log = { address?: string; data: string; topics?: string[]; removed?: boolean };
 type State = {
   counts: Counts;
   last: number;
@@ -121,17 +147,39 @@ async function call<T>(method: string, params: unknown[]): Promise<T> {
   }
 }
 
-async function scanChunk(start: number, end: number): Promise<Counts> {
+async function factoryAccounts(): Promise<string[]> {
+  const factory = factoryAddress();
+  if (!factory) return [];
+  const countHex = await call<string>("eth_call", [{ to: factory, data: "0xe4af29fc" }, "latest"]);
+  const count = Number(BigInt(countHex || "0x0"));
+  const accounts: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const data = "0xe51442e3" + i.toString(16).padStart(64, "0");
+    const raw = await call<string>("eth_call", [{ to: factory, data }, "latest"]);
+    accounts.push(("0x" + raw.slice(-40)).toLowerCase());
+  }
+  return accounts;
+}
+
+async function scanChunk(start: number, end: number, accounts: string[]): Promise<Counts> {
+  if (accounts.length === 0) return zero();
   const logs = await call<Log[]>("eth_getLogs", [
-    { fromBlock: "0x" + start.toString(16), toBlock: "0x" + end.toString(16), topics: [[REFUSED, BUY, OWNER]] },
+    {
+      address: accounts,
+      fromBlock: "0x" + start.toString(16),
+      toBlock: "0x" + end.toString(16),
+      topics: [[REFUSED, BUY, OWNER]],
+    },
   ]);
   if (!Array.isArray(logs)) throw new Error("RPC eth_getLogs returned an invalid result");
+  const allowed = new Set(accounts);
   let refusals = 0;
   let swaps = 0;
   let ownerActions = 0;
   let fees = 0n;
   for (const log of logs) {
     if (log.removed) continue;
+    if (log.address && !allowed.has(log.address.toLowerCase())) continue;
     const topic = log.topics?.[0]?.toLowerCase();
     if (topic === REFUSED) refusals++;
     else if (topic === OWNER) ownerActions++;
@@ -151,9 +199,10 @@ function deadlineReached() {
 }
 
 /** Scan inclusive blocks and return only the contiguous prefix that succeeded. */
-async function scan(start: number, end: number): Promise<ScanResult> {
+async function scan(start: number, end: number, accounts: string[]): Promise<ScanResult> {
   let counts = zero();
   let last = start - 1;
+  if (accounts.length === 0) return { counts, last: end };
   const width = CONCURRENCY * 2;
   for (let batch = start; batch <= end; batch += CHUNK * width) {
     if (deadlineReached()) return { counts, last, error: new Error("Proof scan is still catching up") };
@@ -161,7 +210,7 @@ async function scan(start: number, end: number): Promise<ScanResult> {
     for (let s = batch; s <= end && requests.length < width; s += CHUNK) {
       requests.push({ start: s, end: Math.min(end, s + CHUNK - 1) });
     }
-    const results = await Promise.allSettled(requests.map((r) => scanChunk(r.start, r.end)));
+    const results = await Promise.allSettled(requests.map((r) => scanChunk(r.start, r.end, accounts)));
     for (let i = 0; i < results.length; i++) {
       const result = results[i];
       if (result.status === "rejected") return { counts, last, error: result.reason };
@@ -177,25 +226,25 @@ async function scan(start: number, end: number): Promise<ScanResult> {
  * A cold instance reads a logarithmic number of ranges instead of rescanning
  * the entire history.
  */
-async function loadCompleted(key: string, from: number, index: number, level: number): Promise<Counts> {
+async function loadCompleted(key: string, from: number, index: number, level: number, accounts: string[]): Promise<Counts> {
   if (level === 0) {
     const start = from + index * SEGMENT;
-    const result = await scan(start, start + SEGMENT - 1);
+    const result = await scan(start, start + SEGMENT - 1, accounts);
     if (result.error) {
       partial.set(key, { index, result });
       throw result.error;
     }
     return result.counts;
   }
-  const left = await sharedCompleted(key, from, index * 2, level - 1);
-  const right = await sharedCompleted(key, from, index * 2 + 1, level - 1);
+  const left = await sharedCompleted(key, from, index * 2, level - 1, accounts);
+  const right = await sharedCompleted(key, from, index * 2 + 1, level - 1, accounts);
   return merge(left, right);
 }
 
 const partial = new Map<string, { index: number; result: ScanResult }>();
-const sharedCompleted = unstable_cache(loadCompleted, ["veto-proof-ranges-v1"], { revalidate: false });
+const sharedCompleted = unstable_cache(loadCompleted, ["veto-proof-ranges-v2"], { revalidate: false });
 
-async function warmFromCache(key: string, from: number, latest: number, state: State): Promise<unknown> {
+async function warmFromCache(key: string, from: number, latest: number, state: State, accounts: string[]): Promise<unknown> {
   const segments = Math.floor((latest - from + 1) / SEGMENT);
   let index = 0;
   while (index < segments) {
@@ -203,7 +252,7 @@ async function warmFromCache(key: string, from: number, latest: number, state: S
     while (index % 2 ** (level + 1) === 0 && index + 2 ** (level + 1) <= segments) level++;
     try {
       partial.delete(key);
-      const counts = await sharedCompleted(key, from, index / 2 ** level, level);
+      const counts = await sharedCompleted(key, from, index / 2 ** level, level, accounts);
       state.counts = merge(state.counts, counts);
       index += 2 ** level;
       state.last = from + index * SEGMENT - 1;
@@ -222,43 +271,76 @@ async function warmFromCache(key: string, from: number, latest: number, state: S
 function empty(note: string): ProofStats {
   return {
     live: false,
+    vaults: null,
+    users: null,
     pqOwnerTx: null,
     refusals: null,
     protectedSwaps: null,
     feesWei: null,
     note,
+    factoryNote: "Live counts come only from VetoFactory vault events.",
     dayOne: DAY_ONE_PROOF,
+    demoVault: null,
   };
 }
 
-async function refresh(key: string, from: number, state: State): Promise<ProofStats> {
+async function readDemoVault(): Promise<DemoVaultProof | null> {
+  const address = demoVaultAddress();
+  if (!address) return null;
+  const known = await isVetoAccount(address).catch(() => false);
+  let balanceWei: string | null = null;
+  if (known) {
+    const vault = await readVault(address).catch(() => null);
+    balanceWei = vault?.balanceWei ?? null;
+  }
+  return {
+    address: address.toLowerCase(),
+    label: "Seeded demo vault",
+    owner: "team",
+    balanceWei,
+    url: `https://www.oklink.com/xlayer/address/${address}`,
+    fallbackUrl: `https://www.okx.com/web3/explorer/xlayer/address/${address}`,
+  };
+}
+
+async function refresh(key: string, from: number, state: State, accounts: string[]): Promise<ProofStats> {
   const deadline = Date.now() + TIME_BUDGET_MS;
   return deadlines.run(deadline, async () => {
     try {
       const latest = Number(await call<string>("eth_blockNumber", []));
       let error: unknown;
-      if (state.last === from - 1 && latest - from + 1 >= SEGMENT) {
-        error = await warmFromCache(key, from, latest, state);
-      }
-      if (!error && state.last < latest) {
-        const result = await scan(state.last + 1, latest);
-        state.counts = merge(state.counts, result.counts);
-        state.last = result.last;
-        error = result.error;
+      if (accounts.length === 0) {
+        state.counts = zero();
+        state.last = latest;
+      } else {
+        if (state.last === from - 1 && latest - from + 1 >= SEGMENT) {
+          error = await warmFromCache(key, from, latest, state, accounts);
+        }
+        if (!error && state.last < latest) {
+          const result = await scan(state.last + 1, latest, accounts);
+          state.counts = merge(state.counts, result.counts);
+          state.last = result.last;
+          error = result.error;
+        }
       }
       if (error) throw error;
+      const demoVault = await readDemoVault();
       const response: ProofStats = {
         live: true,
+        vaults: accounts.length,
+        users: accounts.filter((account) => account !== (demoVaultAddress() ?? "").toLowerCase()).length,
         pqOwnerTx: state.counts.ownerActions,
         refusals: state.counts.refusals,
         protectedSwaps: state.counts.swaps,
         feesWei: state.counts.fees,
-        note: "Read live from X Layer logs.",
+        note: "Live factory counts only. Day 1 checks are listed separately.",
+        factoryNote: "These counts come from VetoFactory vault events since the factory deploy block.",
         fromBlock: from,
         scannedBlock: state.last,
         latestBlock: latest,
         updatedAt: new Date().toISOString(),
         dayOne: DAY_ONE_PROOF,
+        demoVault,
       };
       state.response = response;
       state.cachedAt = Date.now();
@@ -286,7 +368,8 @@ export async function readProof(): Promise<ProofStats> {
   if (!factory || from === null) {
     return empty("Contracts are not deployed yet. Counts stay blank until live logs exist.");
   }
-  const key = `${factory.toLowerCase()}:${from}`;
+  const accounts = await factoryAccounts();
+  const key = `${factory.toLowerCase()}:${from}:${accounts.length}`;
   let state = states.get(key);
   if (!state) {
     state = { counts: zero(), last: from - 1, response: null, cachedAt: 0, inflight: null };
@@ -295,7 +378,7 @@ export async function readProof(): Promise<ProofStats> {
   if (state.response && Date.now() - state.cachedAt < TTL_MS) return state.response;
   if (state.inflight) return state.inflight;
   const current = state;
-  current.inflight = refresh(key, from, current).finally(() => {
+  current.inflight = refresh(key, from, current, accounts).finally(() => {
     current.inflight = null;
   });
   return current.inflight;

@@ -1,5 +1,25 @@
 import { ROUTER, WOKB, feeBps } from "./config";
 import { decodeUint, ethCall, padAddress } from "./rpc";
+import { formatEther } from "viem";
+
+function formatTokenAmount(raw: string | null, decimals: number | null): string | null {
+  if (raw == null || decimals == null) return null;
+  const value = BigInt(raw);
+  const base = 10n ** BigInt(decimals);
+  const whole = value / base;
+  const frac = (value % base).toString().padStart(decimals, "0").replace(/0+$/, "");
+  return frac ? `${whole}.${frac.slice(0, 6)}` : whole.toString();
+}
+
+async function tokenDecimals(token: string): Promise<number | null> {
+  try {
+    const raw = await ethCall(token, "0x313ce567");
+    const decimals = Number(decodeUint(raw));
+    return decimals >= 0 && decimals <= 36 ? decimals : null;
+  } catch {
+    return null;
+  }
+}
 
 export type SwapQuote = {
   amountIn: string;
@@ -8,6 +28,10 @@ export type SwapQuote = {
   swapIn: string;
   directOut: string | null;
   routedOut: string | null;
+  decimals: number | null;
+  directOutTokens: string | null;
+  routedOutTokens: string | null;
+  amountInOkb: string;
 };
 
 function encodeGetAmountsOut(amount: bigint, token: string): string {
@@ -42,12 +66,19 @@ export async function quoteSwap(token: string, amountIn: bigint): Promise<SwapQu
   } catch {
     routed = null;
   }
+  const decimals = await tokenDecimals(token);
+  const directOut = outOf(direct);
+  const routedOut = outOf(routed);
   return {
     amountIn: amountIn.toString(),
+    amountInOkb: formatEther(amountIn),
     feeBps: bps,
     feeWei: fee.toString(),
     swapIn: swapIn.toString(),
-    directOut: outOf(direct),
-    routedOut: outOf(routed),
+    directOut,
+    routedOut,
+    decimals,
+    directOutTokens: formatTokenAmount(directOut, decimals),
+    routedOutTokens: formatTokenAmount(routedOut, decimals),
   };
 }

@@ -39,8 +39,10 @@ are printed as a receipt with the source of every check underneath it.
 ## Try it as a judge
 
 1. Open https://veto-theta.vercel.app
-2. Scroll to the proof strip. It counts vault events read live from
-   X Layer and links to the first mainnet transactions from Day 1.
+2. Scroll to the proof strip. Live factory counts are separate from the
+   Day 1 precompile checks, which used a standalone verifier and are not
+   vault factory events. User and vault counts are the factory
+   `accountCount`. If that number is 0, the strip shows 0.
 3. Open the [Quantum Cat verdict](https://veto-theta.vercel.app/verdict/0x1ec639bd0da5b45b63f2939fc9b9bf3c36aa98bb).
    Each line shows a check and where the data came from: contract code,
    mint authority, freeze function, locked liquidity, a sell simulation,
@@ -97,8 +99,35 @@ has no withdraw function. Do not send funds to it.
 
 ## Live demo transactions
 
+### Seeded demo vault
+
+Team demo vault, owner = team:
+[`0x2cFDe0D0598CB7777eD00969548B060BF3ca44e4`](https://www.oklink.com/xlayer/address/0x2cFDe0D0598CB7777eD00969548B060BF3ca44e4)
+([OKX explorer fallback](https://www.okx.com/web3/explorer/xlayer/address/0x2cFDe0D0598CB7777eD00969548B060BF3ca44e4)).
+Read-only dashboard:
+https://veto-theta.vercel.app/vault?address=0x2cFDe0D0598CB7777eD00969548B060BF3ca44e4
+
+These are factory vault transactions. A session key cannot withdraw.
+Withdrawals need the owner ML-DSA-65 signature. A bad owner signature reverts.
+
+| Step | Result | Transaction |
+| --- | --- | --- |
+| Create vault | Factory created the team demo vault. | [OKLink](https://www.oklink.com/xlayer/tx/0x0a85a7ad9be247f6766059b66dcd81f2b77d2a985e85063f28ec35f4f6de5b49) · [fallback](https://www.okx.com/web3/explorer/xlayer/tx/0x0a85a7ad9be247f6766059b66dcd81f2b77d2a985e85063f28ec35f4f6de5b49) |
+| Deposit | 0.002 OKB deposited. | [OKLink](https://www.oklink.com/xlayer/tx/0x682f09aaa5f99da1ff1112f2f196bcf753265266653fb26799a84dcde9c8d251) · [fallback](https://www.okx.com/web3/explorer/xlayer/tx/0x682f09aaa5f99da1ff1112f2f196bcf753265266653fb26799a84dcde9c8d251) |
+| Allowed buy | 0.0003 OKB bought 6.2812 Quantum Cat. | [OKLink](https://www.oklink.com/xlayer/tx/0x3ba3efc2edf86527b506080cd668eb9931d1cb9260f41e802dd9d105026648a2) · [fallback](https://www.okx.com/web3/explorer/xlayer/tx/0x3ba3efc2edf86527b506080cd668eb9931d1cb9260f41e802dd9d105026648a2) |
+| Refused over max buy | Reason MAX_BUY. 0 OKB moved. | [OKLink](https://www.oklink.com/xlayer/tx/0x2454cd037a467952e47e7d90ec7d56c15d11049cac831bcbc43ca42afd541338) · [fallback](https://www.okx.com/web3/explorer/xlayer/tx/0x2454cd037a467952e47e7d90ec7d56c15d11049cac831bcbc43ca42afd541338) |
+| Refused non-allowlisted token | Session key buy refused with reason TOKEN. 0 OKB moved. | [OKLink](https://www.oklink.com/xlayer/tx/0xa79b9bf8a615233eec04b8c53a33ab3ec240b06834b678a925d224e936af691c) · [fallback](https://www.okx.com/web3/explorer/xlayer/tx/0xa79b9bf8a615233eec04b8c53a33ab3ec240b06834b678a925d224e936af691c) |
+| PQ loosen queued | Owner ML-DSA-65 signature queued a loosen. The 24 hour wait started. | [OKLink](https://www.oklink.com/xlayer/tx/0xb019cf2c662efd6a083f1cbe6a51604ad16528c0987c086143bd90cf5a41201a) · [fallback](https://www.okx.com/web3/explorer/xlayer/tx/0xb019cf2c662efd6a083f1cbe6a51604ad16528c0987c086143bd90cf5a41201a) |
+
+Live factory counts from these events, read on 31 December 2026:
+PQ owner tx 1, refusals 2, protected swaps 1. The team demo vault is
+not counted as a user.
+
+### Day 1 precompile checks
+
 The Day 1 checks ran on X Layer mainnet on 31 December 2026, before the
-factory was deployed. Every transaction below succeeded.
+factory was deployed. They used a standalone verifier, not the vault
+factory. Every transaction below succeeded.
 
 | Step | Result | Transaction |
 | --- | --- | --- |
@@ -107,10 +136,11 @@ factory was deployed. Every transaction below succeeded.
 | Test account deployed | Deployment-only check. Test contract, do not fund. | [`0xcca62764f99a3a6735975706cf19758ca0364f0e7a3a0cd0aaa57061fde44354`](https://www.oklink.com/xlayer/tx/0xcca62764f99a3a6735975706cf19758ca0364f0e7a3a0cd0aaa57061fde44354) |
 | Protected swap | Honeypot simulation first, then 0.0005 OKB bought 9.53 Quantum Cat on Uniswap v2. | [`0x42bba6653c328ad9c166e4f249e557ecd1a14ab7ac214f4b146d2df900ef1fd3`](https://www.oklink.com/xlayer/tx/0x42bba6653c328ad9c166e4f249e557ecd1a14ab7ac214f4b146d2df900ef1fd3) |
 
-The landing-page proof strip reads logs from the factory's deploy block
-onward. X Layer limits `eth_getLogs` to 100 blocks per request, so the
-server reads 100-block ranges with limited concurrency, remembers the
-last block it scanned and caches the result for 60 seconds.
+The landing-page proof strip counts only events from vaults created by
+the factory. Day 1 precompile checks are listed separately and are not
+included in those counts. X Layer limits `eth_getLogs` to 100 blocks per
+request, so the server reads 100-block ranges with limited concurrency,
+remembers the last block it scanned and caches the result for 60 seconds.
 
 ## Quickstart
 
@@ -329,6 +359,7 @@ re-registers the webhook.
 | `VETO_FACTORY_ADDRESS` | Deployed VetoFactory |
 | `VETO_DEPLOY_BLOCK` | Block where the factory was deployed |
 | `FEE_BPS` | Swap fee shown by the app, 30 in production |
+| `DEMO_VAULT_ADDRESS` | Optional seeded demo vault. Shown on the proof strip as a team vault, not as a user |
 | `PUBLIC_APP_URL` | Public URL with no trailing slash |
 | `TELEGRAM_BOT_TOKEN` | Token for the Telegram bot |
 | `TELEGRAM_WEBHOOK_SECRET` | Secret Telegram sends with each webhook request |
@@ -409,6 +440,15 @@ The deployed factory at
 `0x0988B64281B7fbB8B25500989420f99Bb2534a40` already supports these
 flows. This change does not redeploy contracts.
 
+## Disclaimer
+
+Veto is beta software. The contracts are unaudited and live on X Layer
+mainnet. Use small amounts only.
+
+Vercel Analytics records page views. When Postgres is connected, Neon
+stores Telegram chat links, one-time link codes, and sponsorship counts.
+Veto does not store owner keys, backup seeds, or wallet seed phrases.
+
 ## Known Limitations & Roadmap
 
 - **No database connected in production yet.** Until Postgres is
@@ -423,6 +463,9 @@ flows. This change does not redeploy contracts.
   be better served by an indexer.
 - **Unaudited.** Only owner authority is post-quantum; session,
   relayer and verdict keys are ECDSA.
+- **Session keys cannot withdraw.** A buy session can only buy inside
+  the rules. Withdrawals need the owner ML-DSA-65 signature. A bad
+  owner signature reverts and moves no funds.
 - **Relayer balance.** Sponsored buys need OKB on the relayer address.
   After the first three sponsored trades, the web app can submit the
   same buy with the user's wallet paying gas.

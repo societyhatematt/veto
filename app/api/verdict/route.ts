@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { buildVerdict } from "@/lib/verdict";
+import { buildVerdict, VerdictInputError } from "@/lib/verdict";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -28,6 +28,9 @@ async function run(token: string, account?: string) {
     const verdict = await buildVerdict(token, account);
     return NextResponse.json(verdict);
   } catch (error) {
+    if (error instanceof VerdictInputError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Verdict failed" },
       { status: 502 },

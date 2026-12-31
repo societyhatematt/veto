@@ -7,6 +7,23 @@ import { submitProtectedBuy } from "./buy";
 import { readActivity } from "./activity";
 import { readSession, readVault } from "./vault-read";
 import { quoteSwap } from "./quote";
+import { formatTxReply } from "./explorer";
+
+type CapturedReply = { chatId: number; text: string };
+
+function captureStore(): CapturedReply[] {
+  const g = globalThis as unknown as { vetoTelegramOutbox?: CapturedReply[] };
+  g.vetoTelegramOutbox ??= [];
+  return g.vetoTelegramOutbox;
+}
+
+export function telegramOutbox(): CapturedReply[] {
+  return captureStore();
+}
+
+export function clearTelegramOutbox() {
+  captureStore().length = 0;
+}
 
 const WELCOME = "Welcome to Veto 👋\n\nYour FOMO can't override this wallet.\n\n1. Open your vault and set your rules: max per buy, daily cap, allowed tokens.\n2. Buy through me. Rugs and anything over your limits get refused, and no funds move.\n3. Want looser limits? That takes your post-quantum owner key and 24 hours.\n\nI only hold a session key that expires. I never see your seed phrase.";
 
@@ -30,6 +47,11 @@ function token(): string | null {
 }
 
 async function tg(method: string, body: Record<string, unknown>) {
+  if (process.env.TELEGRAM_CAPTURE === "1" && method === "sendMessage") {
+    captureStore().push({ chatId: Number(body.chat_id), text: String(body.text ?? "") });
+    return { ok: true };
+  }
+  if (process.env.TELEGRAM_CAPTURE === "1") return { ok: true };
   const botToken = token();
   if (!botToken) throw new Error("TELEGRAM_BOT_TOKEN is not set");
   const res = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
@@ -51,10 +73,6 @@ async function reply(chatId: number, text: string, buttons?: Array<Array<{ text:
 
 function appUrl(): string {
   return publicAppUrl();
-}
-
-function oklinkTx(hash: string): string {
-  return `https://www.oklink.com/xlayer/tx/${hash}`;
 }
 
 function okb(wei: string | bigint): string {
@@ -87,6 +105,11 @@ export async function handleUpdate(update: TgUpdate) {
   const cmd = command.split("@")[0].toLowerCase();
 
   if (cmd === "/start") {
+    const payload = (args[0] ?? "").trim();
+    if (payload) {
+      await linkChat(chatId, payload.replace(/^link[_-]?/i, ""));
+      return;
+    }
     const base = appUrl();
     const buttons = base.startsWith("https://")
       ? [[
@@ -167,7 +190,7 @@ export async function handleUpdate(update: TgUpdate) {
         await reply(chatId, `No vault events yet for ${chat.account}.`);
         return;
       }
-      const lines = activity.items.slice(0, 8).map((item) => `${item.title}: ${item.detail}\n${item.url}`);
+      const lines = activity.items.slice(0, 8).map((item) => formatTxReply(item.summary, item.txHash));
       await reply(chatId, lines.join("\n\n"));
     } catch (error) {
       await reply(chatId, error instanceof Error ? error.message : "Could not read history");
@@ -213,7 +236,7 @@ export async function handleUpdate(update: TgUpdate) {
         token: tokenAddr,
         amountIn: amountWei,
       });
-      const quoteLine = `Quote · direct ${quote.directOut ?? "—"} · after ${quote.feeBps} bps fee ${quote.routedOut ?? "—"}`;
+      const quoteLine = `Quote for ${amount} OKB · fee ${quote.feeBps} bps`;
       if (!outcome.hash) {
         await reply(chatId, `${outcome.reason ?? "Buy was not submitted."}\n${quoteLine}`);
         return;
@@ -221,18 +244,24 @@ export async function handleUpdate(update: TgUpdate) {
       if (outcome.refused) {
         await reply(
           chatId,
-          `REFUSED · buy ${outcome.verdict.symbol} ${amount} OKB\n${outcome.reason}\nNo funds moved.\n${quoteLine}\n${oklinkTx(outcome.hash)}`,
+          formatTxReply(
+            `Refused: ${outcome.reason ?? "policy check failed"}, 0 OKB moved. Buy ${outcome.verdict.symbol} ${amount} OKB.`,
+            outcome.hash,
+          ),
         );
         return;
       }
       if (outcome.allowed) {
         await reply(
           chatId,
-          `ALLOWED · bought ${outcome.verdict.symbol} with ${amount} OKB\nFee ${quote.feeBps} bps · received ${outcome.amountOut ?? "—"} token units\n${quoteLine}\n${oklinkTx(outcome.hash)}`,
+          formatTxReply(
+            `Allowed: bought ${outcome.verdict.symbol} with ${amount} OKB. Fee ${quote.feeBps} bps.`,
+            outcome.hash,
+          ),
         );
         return;
       }
-      await reply(chatId, `${outcome.reason ?? "Buy did not complete."}\n${oklinkTx(outcome.hash)}`);
+      await reply(chatId, formatTxReply(outcome.reason ?? "Buy did not complete.", outcome.hash));
     } catch (error) {
       await reply(chatId, error instanceof Error ? error.message : "Buy failed");
     }
@@ -240,49 +269,58 @@ export async function handleUpdate(update: TgUpdate) {
   }
 
   if (cmd === "/link") {
-    const code = (args[0] ?? "").trim().toUpperCase();
-    if (!/^[A-Z0-9]{8}$/.test(code)) {
-      await reply(chatId, "Send the one-time code from your vault: /link ABCD2345");
-      return;
-    }
-    const rows = await sql<LinkCode>(
-      "select code, account, session_address, session_key, session_expiry, expires_at, used_at from link_codes where code = $1",
-      [code],
-    );
-    const row = rows[0];
-    if (!row) {
-      await reply(chatId, "That code is not valid.");
-      return;
-    }
-    if (row.used_at) {
-      await reply(chatId, "That code was already used. Create a new one in the vault dashboard.");
-      return;
-    }
-    if (new Date(row.expires_at).getTime() < Date.now()) {
-      await reply(chatId, "That code has expired. Create a new one in the vault dashboard.");
-      return;
-    }
-    const session = await readSession(row.account, row.session_address);
-    if (!session.active || !session.canBuy) {
-      await reply(
-        chatId,
-        `Session ${row.session_address} is not active on vault ${row.account} yet. Add it with the owner key in the web app, then send /link ${code} again.`,
-      );
-      return;
-    }
-    await sql(
-      `insert into bot_chats (chat_id, account, session_address, session_key, updated_at) values ($1, $2, $3, $4, now())
-       on conflict (chat_id) do update set account = excluded.account, session_address = excluded.session_address, session_key = excluded.session_key, updated_at = now()`,
-      [String(chatId), row.account, row.session_address, row.session_key],
-    );
-    await sql("update link_codes set used_at = now() where code = $1", [code]);
-    await reply(chatId, `Linked vault ${row.account}. Session ${row.session_address} expires ${new Date(session.expiry * 1000).toISOString()}.`);
+    await linkChat(chatId, args[0] ?? "");
     return;
   }
 
   if (text.startsWith("/")) {
-    await reply(chatId, "Unknown command. Send /help.");
+    await reply(chatId, `Unknown command ${cmd}. Send /help for the list of commands.`);
+    return;
   }
+
+  if (text) {
+    await reply(chatId, "Send a command. Start with /help.");
+  }
+}
+
+async function linkChat(chatId: number, rawCode: string) {
+  const code = rawCode.trim().toUpperCase();
+  if (!/^[A-Z0-9]{8}$/.test(code)) {
+    await reply(chatId, "That link code is missing or malformed. Create a new one-time code in the vault dashboard, then send /link ABCD2345.");
+    return;
+  }
+  const rows = await sql<LinkCode>(
+    "select code, account, session_address, session_key, session_expiry, expires_at, used_at from link_codes where code = $1",
+    [code],
+  );
+  const row = rows[0];
+  if (!row) {
+    await reply(chatId, `Link code ${code} was not found. It may be orphaned, already cleared, or never created. Make a new code in the vault dashboard.`);
+    return;
+  }
+  if (row.used_at) {
+    await reply(chatId, `Link code ${code} was already used. Create a new one in the vault dashboard.`);
+    return;
+  }
+  if (new Date(row.expires_at).getTime() < Date.now()) {
+    await reply(chatId, `Link code ${code} has expired. Create a new one in the vault dashboard.`);
+    return;
+  }
+  const session = await readSession(row.account, row.session_address);
+  if (!session.active || !session.canBuy) {
+    await reply(
+      chatId,
+      `Link code ${code} is orphaned: session ${row.session_address} is not active on vault ${row.account}. Add the session with the owner key, then send /link ${code} again.`,
+    );
+    return;
+  }
+  await sql(
+    `insert into bot_chats (chat_id, account, session_address, session_key, updated_at) values ($1, $2, $3, $4, now())
+     on conflict (chat_id) do update set account = excluded.account, session_address = excluded.session_address, session_key = excluded.session_key, updated_at = now()`,
+    [String(chatId), row.account, row.session_address, row.session_key],
+  );
+  await sql("update link_codes set used_at = now() where code = $1", [code]);
+  await reply(chatId, `Linked vault ${row.account}. Session ${row.session_address} expires ${new Date(session.expiry * 1000).toISOString()}.`);
 }
 
 export function publicAppUrl(): string {

@@ -5,7 +5,7 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
-  if (!process.env.TELEGRAM_BOT_TOKEN?.trim()) {
+  if (!process.env.TELEGRAM_BOT_TOKEN?.trim() && process.env.TELEGRAM_CAPTURE !== "1") {
     return NextResponse.json({ ok: false, error: "Bot token is not configured" }, { status: 503 });
   }
   const secret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
@@ -17,5 +17,11 @@ export async function POST(req: NextRequest) {
 
   const update = await req.json();
   await handleUpdate(update);
+  if (process.env.TELEGRAM_CAPTURE === "1") {
+    const { telegramOutbox, clearTelegramOutbox } = await import("@/lib/bot");
+    const replies = telegramOutbox().map((row) => row.text);
+    clearTelegramOutbox();
+    return NextResponse.json({ ok: true, replies });
+  }
   return NextResponse.json({ ok: true });
 }

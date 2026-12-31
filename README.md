@@ -6,7 +6,7 @@
 [![Chain](https://img.shields.io/badge/X%20Layer-196-E5484D.svg)](https://web3.okx.com/explorer/x-layer)
 [![PQ](https://img.shields.io/badge/ML--DSA--65-precompile-E5484D.svg)](https://github.com/okx/xlayer-sdk)
 
-Status: contracts, tests, verdict service, Telegram webhook, relayer, and web app are in this repo. The Next.js app is built for Vercel. Factory addresses stay empty until the deploy script is run from the machine that holds the deployer key. Until then the app runs in demo mode.
+Status: contracts, tests, verdict service, Telegram webhook, relayer, and web app are in this repo. The Next.js app is built for Vercel. VetoFactory is deployed on X Layer mainnet.
 
 Veto is a FOMO-proof vault for traders and agents on X Layer. A session key can buy only inside rules the owner set. Loosening those rules takes a post-quantum owner key and 24 hours.
 
@@ -87,8 +87,11 @@ The landing-page proof strip still reads live factory logs. Those counts stay bl
 | Uniswap v2 Router02 | `0x182a927119d56008d921126764bf884221b10f59` |
 | Uniswap v2 Factory | `0xDf38F24fE153761634Be942F9d859f3DBA857E95` |
 | WOKB | `0xe538905cf8410324e03A5A23C1c177a474D59b2b` |
-| VetoFactory | not deployed |
-| PqHarness | not deployed |
+| VetoFactory | `0x0988B64281B7fbB8B25500989420f99Bb2534a40` ([deploy tx](https://www.oklink.com/xlayer/tx/0xa959c897b1676e02a62e8e8d6ff176742f6e2a3cb239d7cf7463100e09c3f61f), block 79964995) |
+| PqHarness | `0x496D5de5d059C4B8bdbDC6018698Aec2413709E1` ([deploy tx](https://www.oklink.com/xlayer/tx/0x57701c8bf0c5e571a2fbf22459fe0fcecd756e55345f8ba5f16c2d6efd7099d8)) |
+| Verdict signer | `0x5f38420Bd33a585C90FDd38767E2d330C30952C8` |
+| Relayer | `0x2Ed0f37517950a6f9C0302412f9186Bc8ae22838` |
+| Fee recipient | `0x3750E5aa1F9361234F01a97d0D3B23561191B3fD` |
 
 After deploy, `deployments/xlayer-196.json` and `config/deployments.json` hold the factory address. The app also reads `VETO_FACTORY_ADDRESS` and `VETO_DEPLOY_BLOCK`.
 

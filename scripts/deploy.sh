@@ -21,7 +21,7 @@ fi
 
 export FEE_BPS="${FEE_BPS:-30}"
 
-forge script Deploy.s.sol:Deploy \
+forge script contracts/script/Deploy.s.sol:Deploy \
   --rpc-url "$RPC_URL" \
   --private-key "$DEPLOYER_PRIVATE_KEY" \
   --broadcast \

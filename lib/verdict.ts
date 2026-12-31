@@ -29,7 +29,17 @@ export type SignedVerdict = {
   lines: VerdictLine[];
   hardFails: string[];
   cautions: string[];
-  quote: { directOut: string | null; routedOut: string | null; feeBps: number } | null;
+  decimals: number | null;
+  riskScore: number;
+  quote: {
+    amountInOkb: string;
+    directOut: string | null;
+    routedOut: string | null;
+    directOutTokens: string | null;
+    routedOutTokens: string | null;
+    feeBps: number;
+    decimals: number | null;
+  } | null;
   signature: Hex | null;
   signer: string | null;
   demoSigner: boolean;
@@ -69,21 +79,53 @@ async function readOwner(token: string): Promise<string | null> {
   return ("0x" + raw.slice(-40)).toLowerCase();
 }
 
-async function readSymbol(token: string): Promise<{ symbol: string; name: string }> {
-  const decodeString = (raw: string | null, fallback: string) => {
-    if (!raw || raw.length < 130) return fallback;
-    try {
-      const len = Number(decodeUint(raw, 1));
-      const bytes = raw.slice(130, 130 + len * 2);
-      const text = Buffer.from(bytes, "hex").toString("utf8").replace(/\0/g, "").trim();
-      return text || fallback;
-    } catch {
-      return fallback;
+export class VerdictInputError extends Error {
+  status = 400;
+}
+
+function decodeAbiString(raw: string | null): string | null {
+  if (!raw || raw === "0x") return null;
+  const clean = raw.startsWith("0x") ? raw.slice(2) : raw;
+  try {
+    if (clean.length === 64) {
+      const text = Buffer.from(clean, "hex").toString("utf8").replace(/\0/g, "").trim();
+      return text || null;
     }
+    if (clean.length < 128) return null;
+    const len = Number(decodeUint(raw, 1));
+    if (!Number.isFinite(len) || len <= 0 || len > 128) return null;
+    const bytes = clean.slice(128, 128 + len * 2);
+    const text = Buffer.from(bytes, "hex").toString("utf8").replace(/\0/g, "").trim();
+    return text || null;
+  } catch {
+    return null;
+  }
+}
+
+async function readSymbol(token: string): Promise<{ symbol: string; name: string; decimals: number | null }> {
+  const symbol = decodeAbiString(await safeCall(token, "0x95d89b41"));
+  const name = decodeAbiString(await safeCall(token, "0x06fdde03"));
+  const decimalsRaw = await safeCall(token, "0x313ce567");
+  const decimals = decimalsRaw && decimalsRaw !== "0x" ? Number(decodeUint(decimalsRaw)) : null;
+  return {
+    symbol: symbol ?? "symbol unavailable",
+    name: name ?? symbol ?? "name unavailable",
+    decimals: decimals !== null && decimals >= 0 && decimals <= 36 ? decimals : null,
   };
-  const symbol = decodeString(await safeCall(token, "0x95d89b41"), "TOKEN");
-  const name = decodeString(await safeCall(token, "0x06fdde03"), symbol);
-  return { symbol, name };
+}
+
+function formatTokenAmount(raw: string | null, decimals: number | null): string | null {
+  if (raw == null || decimals == null) return null;
+  const value = BigInt(raw);
+  const base = 10n ** BigInt(decimals);
+  const whole = value / base;
+  const frac = (value % base).toString().padStart(decimals, "0").replace(/0+$/, "");
+  return frac ? `${whole}.${frac.slice(0, 6)}` : whole.toString();
+}
+
+function riskScore(hardFails: string[], cautions: string[], unknownCount: number): number {
+  const score = 100 - hardFails.length * 25 - cautions.length * 8 - unknownCount * 3;
+  return Math.max(0, Math.min(100, score));
 }
 
 async function gecko(token: string): Promise<{
@@ -194,7 +236,7 @@ async function simulate(token: string): Promise<{
   }
 }
 
-async function quote(token: string, feeBps: number): Promise<SignedVerdict["quote"]> {
+async function quote(token: string, feeBps: number, decimals: number | null): Promise<SignedVerdict["quote"]> {
   const amount = 10n ** 16n;
   const path = padAddress(WOKB) + padAddress(token);
   const encode = (amt: bigint) =>
@@ -206,7 +248,17 @@ async function quote(token: string, feeBps: number): Promise<SignedVerdict["quot
     if (!raw || raw.length < 194) return null;
     return decodeUint(raw, 3).toString();
   };
-  return { directOut: outOf(direct), routedOut: outOf(routed), feeBps };
+  const directOut = outOf(direct);
+  const routedOut = outOf(routed);
+  return {
+    amountInOkb: "0.01",
+    directOut,
+    routedOut,
+    directOutTokens: formatTokenAmount(directOut, decimals),
+    routedOutTokens: formatTokenAmount(routedOut, decimals),
+    feeBps,
+    decimals,
+  };
 }
 
 function encodeVerdict(v: {
@@ -249,22 +301,20 @@ async function signerAccount() {
 
 export async function buildVerdict(tokenInput: string, accountInput?: string): Promise<SignedVerdict> {
   const token = tokenInput.trim();
-  if (!isAddress(token)) throw new Error("Token must be a 20-byte address");
+  if (!isAddress(token)) throw new VerdictInputError("Token must be a 20-byte address");
   const account = accountInput && isAddress(accountInput) ? accountInput : "0x0000000000000000000000000000000000000000";
 
   const code = await codeOf(token);
+  if (code === "0x" || code === "0x0") {
+    throw new VerdictInputError("Token address is not a contract on X Layer");
+  }
   const lines: VerdictLine[] = [];
   const hardFails: string[] = [];
   const cautions: string[] = [];
 
-  if (code === "0x" || code === "0x0") {
-    hardFails.push("No contract code at this address");
-    lines.push({ key: "code", label: "contract code", value: "NONE", status: "fail", source: "rpc" });
-  } else {
-    lines.push({ key: "code", label: "contract code", value: "YES", status: "pass", source: "rpc" });
-  }
+  lines.push({ key: "code", label: "contract code", value: "YES", status: "pass", source: "rpc" });
 
-  const { symbol, name } = await readSymbol(token);
+  const { symbol, name, decimals } = await readSymbol(token);
   const owner = await readOwner(token);
   const ownerLive = owner !== null && owner !== "0x0000000000000000000000000000000000000000";
   const mintable = hasSelector(code, "40c10f19") || hasSelector(code, "a0712d68") || hasSelector(code, "4e6ec247");
@@ -420,7 +470,8 @@ export async function buildVerdict(tokenInput: string, accountInput?: string): P
   const signature = await signer.signMessage({ message: { raw: digest } });
 
   const feeBps = Number(process.env.FEE_BPS || 30);
-  const q = await quote(token, feeBps);
+  const q = await quote(token, feeBps, decimals);
+  const unknownCount = lines.filter((line) => line.status === "unknown").length;
 
   await sql("insert into verdict_log (token, status) values ($1, $2)", [token.toLowerCase(), status === 2 ? "NO" : status === 1 ? "CAUTION" : "PASS"]).catch(() => undefined);
 
@@ -428,6 +479,8 @@ export async function buildVerdict(tokenInput: string, accountInput?: string): P
     token: token.toLowerCase(),
     symbol,
     name,
+    decimals,
+    riskScore: riskScore(hardFails, cautions, unknownCount),
     account: account.toLowerCase(),
     chainId: CHAIN_ID,
     status,

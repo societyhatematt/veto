@@ -7,7 +7,7 @@
     "build": "next build && node scripts/migrate.mjs",
     "postdeploy:telegram": "node scripts/set-telegram-webhook.mjs",
     "start": "next start --port 3000",
-    "test": "forge test && node scripts/verify-pq-live.mjs",
+    "test": "forge test && node scripts/verify-pq-live.mjs && node scripts/test-telegram-webhook.mjs",
     "test:contracts": "forge test",
     "deploy:xlayer": "bash scripts/deploy.sh"
   },

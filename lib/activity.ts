@@ -3,6 +3,7 @@ import { ACCOUNT_ABI } from "./abi";
 import { deployBlock } from "./config";
 import { refusalReason, PENDING_KINDS } from "./reasons";
 import { rpc } from "./rpc";
+import { okxTx, oklinkTx } from "./explorer";
 
 export type ActivityItem = {
   kind: "refused" | "allowed" | "tighten" | "freeze" | "session" | "pending" | "cancel" | "execute" | "withdraw" | "allowlist" | "other";
@@ -11,6 +12,8 @@ export type ActivityItem = {
   txHash: string;
   blockNumber: number;
   url: string;
+  fallbackUrl: string;
+  summary: string;
 };
 
 type Log = {
@@ -26,14 +29,14 @@ const CHUNK = 100;
 const CONCURRENCY = 4;
 const TIME_BUDGET_MS = 20_000;
 
-function oklinkTx(hash: string): string {
-  return `https://www.oklink.com/xlayer/tx/${hash}`;
-}
-
 function formatOkb(wei: bigint): string {
   const whole = wei / 10n ** 18n;
   const frac = (wei % 10n ** 18n).toString().padStart(18, "0").replace(/0+$/, "");
-  return frac ? `${whole}.${frac.slice(0, 6)}` : whole.toString();
+  return frac ? `${whole}.${frac.slice(0, 8).replace(/0+$/, "")}` : whole.toString();
+}
+
+function formatToken(amount: bigint): string {
+  return formatOkb(amount);
 }
 
 async function getLogs(account: string, from: number, to: number): Promise<Log[]> {
@@ -57,7 +60,7 @@ function decode(log: Log): ActivityItem | null {
     }) as { eventName: string; args: Record<string, unknown> };
     const txHash = log.transactionHash;
     const blockNumber = Number(log.blockNumber);
-    const base = { txHash, blockNumber, url: oklinkTx(txHash) };
+    const base = { txHash, blockNumber, url: oklinkTx(txHash), fallbackUrl: okxTx(txHash), summary: "" };
     if (decoded.eventName === "Refused") {
       const args = decoded.args as { token: string; amount: bigint; reason: number };
       return {
@@ -73,7 +76,7 @@ function decode(log: Log): ActivityItem | null {
         ...base,
         kind: "allowed",
         title: "ALLOWED",
-        detail: `${formatOkb(args.amountIn)} OKB → ${args.amountOut.toString()} units of ${args.token.slice(0, 8)}… · fee ${formatOkb(args.fee)} OKB`,
+        detail: `${formatOkb(args.amountIn)} OKB → ${formatToken(args.amountOut)} tokens of ${args.token.slice(0, 8)}… · fee ${formatOkb(args.fee)} OKB`,
       };
     }
     if (decoded.eventName === "Tightened") {
@@ -178,6 +181,12 @@ export async function readActivity(account: string, fromBlock?: number): Promise
   }
 
   items.sort((a, b) => b.blockNumber - a.blockNumber);
+  for (const item of items) {
+    item.summary =
+      item.kind === "refused"
+        ? `Refused: ${item.detail.replace(/\. No funds moved\.$/, "")}, 0 OKB moved`
+        : `${item.title}: ${item.detail}`;
+  }
   return {
     items: items.slice(0, 50),
     fromBlock: start,

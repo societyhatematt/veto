@@ -34,11 +34,11 @@ export function isDemoMode(): boolean {
 }
 
 export function explorerTx(hash: string): string {
-  return `${EXPLORER}/evm/tx/${hash}`;
+  return `https://www.okx.com/web3/explorer/xlayer/tx/${hash}`;
 }
 
 export function explorerAddress(address: string): string {
-  return `${EXPLORER}/evm/address/${address}`;
+  return `https://www.okx.com/web3/explorer/xlayer/address/${address}`;
 }
 
 export function oklinkTx(hash: string): string {
@@ -47,5 +47,13 @@ export function oklinkTx(hash: string): string {
 
 export function oklinkAddress(address: string): string {
   return `https://www.oklink.com/xlayer/address/${address}`;
+}
+
+export function demoVaultAddress(): string | null {
+  const value = process.env.DEMO_VAULT_ADDRESS?.trim() ?? "";
+  if (/^0x[0-9a-fA-F]{40}$/.test(value)) return value;
+  const fromFile = (deployments as { demoVault?: string }).demoVault;
+  if (typeof fromFile === "string" && /^0x[0-9a-fA-F]{40}$/.test(fromFile)) return fromFile;
+  return null;
 }
 

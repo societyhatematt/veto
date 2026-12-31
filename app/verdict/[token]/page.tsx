@@ -8,6 +8,9 @@ type Line = { key: string; label: string; value: string; status: string; source:
 type Verdict = {
   token: string;
   symbol: string;
+  name: string;
+  decimals: number | null;
+  riskScore: number;
   statusLabel: string;
   expiry: number;
   lines: Line[];
@@ -15,7 +18,12 @@ type Verdict = {
   cautions: string[];
   signer: string | null;
   demoSigner: boolean;
-  quote: { directOut: string | null; routedOut: string | null; feeBps: number } | null;
+  quote: {
+    amountInOkb: string;
+    directOutTokens: string | null;
+    routedOutTokens: string | null;
+    feeBps: number;
+  } | null;
   error?: string;
 };
 
@@ -34,7 +42,7 @@ export default function VerdictReceipt() {
 
   useEffect(() => {
     if (!/^0x[0-9a-fA-F]{40}$/.test(token)) {
-      setError("Invalid token address");
+      setError("Token must be a 20-byte address");
       return;
     }
     fetch(`/api/verdict?token=${token}`)
@@ -48,7 +56,7 @@ export default function VerdictReceipt() {
 
   const share = () => {
     const text = verdict
-      ? `Veto verdict for $${verdict.symbol}: ${verdict.statusLabel}. ${window.location.href}`
+      ? `Veto verdict for ${verdict.name} (${verdict.symbol}): ${verdict.statusLabel}, risk ${verdict.riskScore}/100. ${window.location.href}`
       : window.location.href;
     window.open(`https://x.com/intent/tweet?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
   };
@@ -65,7 +73,7 @@ export default function VerdictReceipt() {
           </div>
           <hr className="dash" />
           <p style={{ margin: 0, fontSize: 13 }}>
-            ${verdict?.symbol ?? "…"} · X Layer · {token.slice(0, 6)}…{token.slice(-4)}
+            {verdict ? `${verdict.name} · ${verdict.symbol}` : "…"} · X Layer · {token.slice(0, 6)}…{token.slice(-4)}
           </p>
           <hr className="dash" />
           {error && <p className="fail">{error}</p>}
@@ -86,15 +94,17 @@ export default function VerdictReceipt() {
             <>
               <hr className="dash" />
               <div className="verdict-stamp">{stamp}</div>
+              <p className="src">Risk score {verdict.riskScore}/100. 100 is a clean check. Each hard fail subtracts 25, each caution 8, each unknown 3.</p>
               <hr className="dash" />
               <p className="src">
-                signed by {verdict.signer ? `${verdict.signer.slice(0, 8)}…` : "—"}
-                {verdict.demoSigner ? " · demo signer, not yet on the factory" : ""}
-                {" · "}expires {new Date(verdict.expiry * 1000).toISOString().slice(11, 16)} UTC
+                Veto verdict signer {verdict.signer ?? "—"}
+                {verdict.demoSigner ? " · demo signer, not registered on the factory" : ""}
               </p>
+              <p className="src">Expires {new Date(verdict.expiry * 1000).toISOString()}</p>
               {verdict.quote && (
                 <p className="src">
-                  0.01 OKB quote · direct {verdict.quote.directOut ?? "—"} · after {verdict.quote.feeBps} bps fee {verdict.quote.routedOut ?? "—"}
+                  {verdict.quote.amountInOkb} OKB quote · direct {verdict.quote.directOutTokens ?? "unavailable"} {verdict.symbol}
+                  {" · "}after {verdict.quote.feeBps} bps fee {verdict.quote.routedOutTokens ?? "unavailable"} {verdict.symbol}
                 </p>
               )}
             </>

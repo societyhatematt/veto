@@ -35,6 +35,8 @@ import {
 import { hashPublicKey, publicKeyFromSeed } from "@/lib/pq";
 import { PENDING_KINDS } from "@/lib/reasons";
 import { connectWallet, sendTransaction, type Eip1193 } from "@/lib/wallet";
+import { TxLink } from "@/components/TxLink";
+import { Disclaimer } from "@/components/Disclaimer";
 
 type VaultState = {
   account: string;
@@ -58,13 +60,17 @@ type ActivityItem = {
   detail: string;
   txHash: string;
   url: string;
+  fallbackUrl: string;
+  summary: string;
 };
 
 type Quote = {
   feeBps: number;
   feeWei: string;
-  directOut: string | null;
+  amountInOkb?: string;
   routedOut: string | null;
+  directOutTokens: string | null;
+  routedOutTokens: string | null;
 };
 
 function okb(wei: string | bigint | undefined) {
@@ -104,6 +110,7 @@ export default function VaultPage() {
   const [withdrawAmount, setWithdrawAmount] = useState("0.01");
   const [linkInfo, setLinkInfo] = useState<{ code: string; sessionAddress: string; sessionExpiry: number; command: string } | null>(null);
   const [lookup, setLookup] = useState("");
+  const [readOnly, setReadOnly] = useState(false);
 
   const refresh = useCallback(async (address: string, fromBlock?: number) => {
     const vaultRes = await fetch(`/api/vault?account=${address}`);
@@ -117,12 +124,28 @@ export default function VaultPage() {
 
   useEffect(() => {
     const stored = loadVault();
-    setLocal(stored);
     setPhone(loadPhoneSession());
     setOwnerReady(Boolean(loadOwnerSeed()));
-    if (stored?.creator) setWithdrawTo(stored.creator);
-    if (stored?.address) {
-      refresh(stored.address, stored.createdBlock).catch((err) => setError(err instanceof Error ? err.message : "Could not load vault"));
+    const query = new URLSearchParams(window.location.search).get("address")?.trim() ?? "";
+    if (/^0x[0-9a-fA-F]{40}$/.test(query)) {
+      const next = {
+        address: query.toLowerCase(),
+        createdBlock: 0,
+        creator: "",
+        ownerPublicKey: "",
+        backupPublicKey: "",
+        ownerKeyHash: "",
+        backupKeyHash: "",
+      };
+      setLocal(next);
+      setReadOnly(true);
+      refresh(next.address).catch((err) => setError(err instanceof Error ? err.message : "Could not load vault"));
+    } else {
+      setLocal(stored);
+      if (stored?.creator) setWithdrawTo(stored.creator);
+      if (stored?.address) {
+        refresh(stored.address, stored.createdBlock).catch((err) => setError(err instanceof Error ? err.message : "Could not load vault"));
+      }
     }
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
@@ -478,11 +501,23 @@ export default function VaultPage() {
         <Link className="active" href="/vault">Vault</Link>
         <a href="#activity">Activity</a>
         <a href="#rules">Rules</a>
-        <Link href="/vault/new">Keys</Link>
+        <a href="#keys">Keys</a>
         <Link href="/verdict">Verdicts</Link>
+        <Link href="/docs">Docs</Link>
         <p className="small" style={{ marginTop: 40 }}>© 2026 Veto Systems</p>
       </aside>
       <main className="main">
+        {readOnly && (
+          <div className="banner">
+            Read-only view of vault {local?.address}. This page does not load an owner key. A session key cannot withdraw. Withdrawals need the owner ML-DSA-65 signature, and a bad signature reverts.
+          </div>
+        )}
+        <nav className="vault-mobile-nav">
+          <a href="#rules">Rules</a>
+          <a href="#activity">Activity</a>
+          <a href="#keys">Keys</a>
+          <Link href="/docs">Docs</Link>
+        </nav>
         <div className="wallet-bar">
           <button className="btn" type="button" onClick={onConnect}>
             {wallet ? `Wallet ${short(wallet)}` : "Connect OKX Wallet"}
@@ -568,8 +603,7 @@ export default function VaultPage() {
                 {activity.map((item) => (
                   <div className="feed-item" key={item.txHash + item.title}>
                     <div className={item.kind === "refused" ? "tag-no" : item.kind === "allowed" ? "tag-ok" : "k"}>{item.title}</div>
-                    <p className="small">{item.detail}</p>
-                    <a className="small" href={item.url} target="_blank" rel="noreferrer">{short(item.txHash)} ↗</a>
+                    <TxLink hash={item.txHash} summary={item.summary || `${item.title}: ${item.detail}`} />
                   </div>
                 ))}
               </div>
@@ -585,7 +619,7 @@ export default function VaultPage() {
                   <input value={buyAmount} onChange={(e) => setBuyAmount(e.target.value)} placeholder="Buy amount in OKB" />
                   {quote && (
                     <p className="small">
-                      Routed quote vs direct · fee {quote.feeBps} bps ({okb(quote.feeWei)} OKB) · direct {quote.directOut ?? "—"} · after fee {quote.routedOut ?? "—"}
+                      Routed quote vs direct · {quote.amountInOkb ?? buyAmount} OKB · fee {quote.feeBps} bps ({okb(quote.feeWei)} OKB) · direct {quote.directOutTokens ?? "unavailable"} tokens · after fee {quote.routedOutTokens ?? "unavailable"} tokens
                     </p>
                   )}
                   <button className="btn btn-red" type="button" onClick={onBuy} disabled={busy}>Protected buy</button>
@@ -630,7 +664,7 @@ export default function VaultPage() {
                   <button className="btn" type="button" onClick={onLargeWithdraw} disabled={busy}>Queue large withdraw</button>
                 </div>
               </div>
-              <div className="panel">
+              <div className="panel" id="keys">
                 <div className="k">Keys</div>
                 <div className="row"><span>Owner key · ML-DSA-65</span><span>{local.ownerPublicKey ? short(local.ownerPublicKey) : short(local.ownerKeyHash)}</span></div>
                 <div className="row"><span>Wallet session</span><span className="muted">{wallet ? short(wallet) : "connect wallet"}</span></div>
@@ -653,6 +687,7 @@ export default function VaultPage() {
         {(status || error) && (
           <p className="small" style={{ marginTop: 16, color: error ? "var(--red)" : "var(--muted)" }}>{error || status}</p>
         )}
+        <Disclaimer />
       </main>
     </div>
   );

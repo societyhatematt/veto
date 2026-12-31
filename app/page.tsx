@@ -3,27 +3,37 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Logo } from "@/components/Logo";
+import { TxLink } from "@/components/TxLink";
+import { okxAddress, oklinkAddress } from "@/lib/explorer";
+
+type DayOne = {
+  label: string;
+  summary: string;
+  hash: string;
+  url: string;
+  fallbackUrl: string;
+};
 
 type Proof = {
+  live: boolean;
+  vaults: number | null;
+  users: number | null;
   pqOwnerTx: number | null;
   refusals: number | null;
   protectedSwaps: number | null;
   feesWei: string | null;
   note: string;
+  factoryNote: string;
+  dayOne: DayOne[];
+  demoVault: {
+    address: string;
+    label: string;
+    owner: string;
+    balanceWei: string | null;
+    url: string;
+    fallbackUrl: string;
+  } | null;
 };
-
-const DAY_ONE = [
-  {
-    label: "Day 1 PQ signature check",
-    hash: "0x84d321d070390e9508241280b70959f6c2582394ae8e6e211235befa23f9151e",
-    url: "https://www.oklink.com/xlayer/tx/0x84d321d070390e9508241280b70959f6c2582394ae8e6e211235befa23f9151e",
-  },
-  {
-    label: "Day 1 protected swap",
-    hash: "0x42bba6653c328ad9c166e4f249e557ecd1a14ab7ac214f4b146d2df900ef1fd3",
-    url: "https://www.oklink.com/xlayer/tx/0x42bba6653c328ad9c166e4f249e557ecd1a14ab7ac214f4b146d2df900ef1fd3",
-  },
-];
 
 function dash(value: number | string | null | undefined) {
   if (value === null || value === undefined) return "—";
@@ -48,7 +58,9 @@ export default function HomePage() {
   }, []);
 
   const fees =
-    proof?.feesWei == null ? "—" : `${(Number(proof.feesWei) / 1e18).toFixed(4)} OKB`;
+    proof?.feesWei == null
+      ? "—"
+      : `${(Number(proof.feesWei) / 1e18).toFixed(7).replace(/0+$/, "").replace(/\.$/, "")} OKB`;
 
   return (
     <div className="wrap">
@@ -84,42 +96,77 @@ export default function HomePage() {
             <span className="sample-pill">SAMPLE</span>
           </div>
           <p className="sample-sub">Swap 0.05 OKB for $PEPE2</p>
-          <p className="refuse-reason">Refused: would exceed daily spend cap ($200)</p>
+          <p className="refuse-reason">Refused: would exceed daily spend cap</p>
           <div className="stamp-slot">
             <div className={`stamp ${slam ? "in" : ""}`}>REFUSED</div>
           </div>
-          <p className="card-foot">No funds swapped · <b>logged onchain</b> · X Layer</p>
+          <p className="card-foot">Labelled sample · no funds swapped · X Layer</p>
         </div>
       </section>
 
-      <section className="proof" aria-label="Live proof">
-        <div>
-          <div className="k">Proof</div>
-          <div className="small">{proof?.note ?? "Reading X Layer…"}</div>
+      <section className="proof-block" aria-label="Live factory proof">
+        <div className="proof-heading">
+          <div className="k">Live factory counts</div>
+          <p className="small">{proof?.factoryNote ?? "Reading VetoFactory vault events…"}</p>
         </div>
-        <div>
-          <div className="k">PQ owner tx</div>
-          <div className="v">{dash(proof?.pqOwnerTx)}</div>
+        <div className="proof">
+          <div>
+            <div className="k">Users</div>
+            <div className="v">{dash(proof?.users)}</div>
+            <div className="small">Factory vaults except the labeled team demo vault.</div>
+          </div>
+          <div>
+            <div className="k">Vaults</div>
+            <div className="v">{dash(proof?.vaults)}</div>
+          </div>
+          <div>
+            <div className="k">PQ owner tx</div>
+            <div className="v">{dash(proof?.pqOwnerTx)}</div>
+          </div>
+          <div>
+            <div className="k">Refusals</div>
+            <div className="v">{dash(proof?.refusals)}</div>
+          </div>
+          <div>
+            <div className="k">Protected swaps</div>
+            <div className="v">{dash(proof?.protectedSwaps)}</div>
+          </div>
+          <div>
+            <div className="k">Fees collected</div>
+            <div className="v" style={{ fontSize: 18 }}>{fees}</div>
+          </div>
         </div>
-        <div>
-          <div className="k">Refusals</div>
-          <div className="v">{dash(proof?.refusals)}</div>
-        </div>
-        <div>
-          <div className="k">Protected swaps</div>
-          <div className="v">{dash(proof?.protectedSwaps)}</div>
-        </div>
-        <div>
-          <div className="k">Fees collected</div>
-          <div className="v" style={{ fontSize: 18 }}>{fees}</div>
-        </div>
-        <div className="proof-links">
-          {DAY_ONE.map((item) => (
-            <a key={item.hash} href={item.url} target="_blank" rel="noreferrer">
-              {item.label} <span className="muted">{item.hash.slice(0, 8)}…{item.hash.slice(-4)} ↗</span>
-            </a>
-          ))}
-        </div>
+        {proof?.demoVault && (
+          <div className="demo-vault">
+            <div className="k">{proof.demoVault.label}</div>
+            <p className="small">Owner: {proof.demoVault.owner}. Team demo vault, not counted as a user.</p>
+            <p className="small">
+              <a href={`/vault?address=${proof.demoVault.address}`}>{proof.demoVault.address}</a>
+            </p>
+            {proof.demoVault.balanceWei != null && (
+              <p className="small">Balance {(Number(proof.demoVault.balanceWei) / 1e18).toFixed(4)} OKB</p>
+            )}
+            <p className="small">
+              <a href={proof.demoVault.url} target="_blank" rel="noreferrer">OKLink ↗</a>
+              {" · "}
+              <a href={proof.demoVault.fallbackUrl} target="_blank" rel="noreferrer">OKX explorer fallback ↗</a>
+            </p>
+          </div>
+        )}
+      </section>
+
+      <section className="day-one" aria-label="Day 1 precompile checks">
+        <div className="k">Day 1 precompile checks (standalone verifier, not the vault factory)</div>
+        <p className="small">
+          These transactions ran before the factory existed. They do not change the live factory counts above.
+        </p>
+        {(proof?.dayOne ?? []).map((item) => (
+          <div className="feed-item" key={item.hash}>
+            <div className="k">{item.label}</div>
+            <TxLink hash={item.hash} summary={item.summary} />
+          </div>
+        ))}
+        {!proof && <p className="small">Loading Day 1 links…</p>}
       </section>
 
       <section className="trust">
@@ -152,8 +199,12 @@ export default function HomePage() {
         </div>
       </section>
 
-      <p className="small" style={{ padding: "18px 0 80px" }}>
+      <p className="small" style={{ padding: "18px 0 24px" }}>
         X Layer mainnet · chain 196 · Uniswap v2 route through WOKB. Insurance and a full wallet scanner are out of scope.
+        {" "}
+        <a href={oklinkAddress("0x0988B64281B7fbB8B25500989420f99Bb2534a40")}>Factory on OKLink</a>
+        {" · "}
+        <a href={okxAddress("0x0988B64281B7fbB8B25500989420f99Bb2534a40")}>OKX explorer fallback</a>
       </p>
 
       <div className="sticky-cta">

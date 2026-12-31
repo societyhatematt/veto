@@ -12,6 +12,19 @@ type Proof = {
   note: string;
 };
 
+const DAY_ONE = [
+  {
+    label: "Day 1 PQ signature check",
+    hash: "0x84d321d070390e9508241280b70959f6c2582394ae8e6e211235befa23f9151e",
+    url: "https://www.oklink.com/xlayer/tx/0x84d321d070390e9508241280b70959f6c2582394ae8e6e211235befa23f9151e",
+  },
+  {
+    label: "Day 1 protected swap",
+    hash: "0x42bba6653c328ad9c166e4f249e557ecd1a14ab7ac214f4b146d2df900ef1fd3",
+    url: "https://www.oklink.com/xlayer/tx/0x42bba6653c328ad9c166e4f249e557ecd1a14ab7ac214f4b146d2df900ef1fd3",
+  },
+];
+
 function dash(value: number | string | null | undefined) {
   if (value === null || value === undefined) return "—";
   return String(value);
@@ -99,6 +112,13 @@ export default function HomePage() {
         <div>
           <div className="k">Fees collected</div>
           <div className="v" style={{ fontSize: 18 }}>{fees}</div>
+        </div>
+        <div className="proof-links">
+          {DAY_ONE.map((item) => (
+            <a key={item.hash} href={item.url} target="_blank" rel="noreferrer">
+              {item.label} <span className="muted">{item.hash.slice(0, 8)}…{item.hash.slice(-4)} ↗</span>
+            </a>
+          ))}
         </div>
       </section>
 

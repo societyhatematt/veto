@@ -2,8 +2,7 @@ import { buildVerdict } from "./verdict";
 import { sql } from "./db";
 import { factoryAddress, isDemoMode } from "./config";
 
-const WELCOME =
-  "Welcome to Veto 👋 Your FOMO can't override this wallet. 1. Open your vault and set your rules: max per buy, daily cap, allowed tokens. 2. Buy through me. Rugs and anything over your limits get refused, and no funds move. 3. Want looser limits? That takes your post-quantum owner key and 24 hours. I only hold a session key that expires. I never see your seed phrase.";
+const WELCOME = "Welcome to Veto 👋\n\nYour FOMO can't override this wallet.\n\n1. Open your vault and set your rules: max per buy, daily cap, allowed tokens.\n2. Buy through me. Rugs and anything over your limits get refused, and no funds move.\n3. Want looser limits? That takes your post-quantum owner key and 24 hours.\n\nI only hold a session key that expires. I never see your seed phrase.";
 
 type TgUpdate = {
   update_id: number;

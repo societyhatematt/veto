@@ -181,3 +181,10 @@ input {
   .stamp { font-size: 22px; padding: 6px 10px; }
   .stamp-slot { min-height: 96px; }
 }
+
+.proof > .proof-links {
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px 24px;
+  border-top: 1px solid var(--line); font-size: 13px;
+}
+.proof-links a { color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+.proof-links a:hover { text-decoration: underline; }

@@ -49,12 +49,17 @@ are printed as a receipt with the source of every check underneath it.
    https://veto-theta.vercel.app/verdict to get a signed verdict.
 5. Open https://t.me/VetoVaultBot and send `/start`, then
    `/check 0x1ec639bd0da5b45b63f2939fc9b9bf3c36aa98bb`.
-6. Open https://veto-theta.vercel.app/vault/new and generate an owner
-   key. The browser creates an ML-DSA-65 owner key and a backup key and
-   downloads them as a backup file. Neither seed is sent to the server.
+6. Open https://veto-theta.vercel.app/vault/new, connect OKX Wallet on
+   X Layer chain 196, generate an owner key, set the rules, and create
+   the vault. The browser creates an ML-DSA-65 owner key and a backup
+   key and downloads them as a backup file. Neither seed is sent to the
+   server.
+7. Deposit a small amount of OKB, then use Protected buy on the vault
+   page. A refused buy still lands as a `Refused` transaction and moves
+   no funds.
 
-Steps 1 to 6 do not send a transaction. The landing card and the vault
-dashboard show labelled samples.
+The landing card is a labelled sample. The vault dashboard reads the
+live vault balance, rules, pending timelock and events.
 
 ## Screenshots
 
@@ -238,7 +243,7 @@ flowchart TB
 | Telegram bot | Webhook handler for @VetoVaultBot | `lib/bot.ts` |
 | Relayer | Pays gas for a vault's first three sponsored buys | `app/api/relay/route.ts` |
 | Proof strip | Counts vault events since deployment | `lib/proof.ts` |
-| Web app | Landing page, owner key generation, vault dashboard, verdict pages | `app/` |
+| Web app | Wallet connect, vault creation, deposits, rules, session keys, buys, verdict pages | `app/` |
 
 ## Use cases
 
@@ -343,10 +348,11 @@ TELEGRAM_WEBHOOK_SECRET=... \
 node scripts/set-telegram-webhook.mjs
 ```
 
-Without `DATABASE_URL` the app keeps chat links and sponsorship counts in
-memory, which does not survive across serverless instances. When it is
-set, `npm run build` runs `scripts/migrate.mjs`. Without
-`TELEGRAM_BOT_TOKEN` the webhook returns 503 and the web app still runs.
+Without `DATABASE_URL` the app keeps chat links, one-time Telegram codes
+and sponsorship counts in memory, which does not survive across
+serverless instances. When it is set, `npm run build` runs
+`scripts/migrate.mjs`. Without `TELEGRAM_BOT_TOKEN` the webhook returns
+503 and the web app still runs.
 
 ## Project layout
 
@@ -369,17 +375,45 @@ deployments/xlayer-196.json       Deployment written by the deploy script
 LICENSE                           MIT
 ```
 
+## Demo
+
+Use small amounts. The contracts are unaudited.
+
+1. **Stolen hot key refused.** Create a vault, deposit OKB, and buy from
+   the connected wallet session or a phone session. Then try a buy over
+   the max per buy, or a token that is not on the allowlist. The vault
+   emits `Refused` and the balance does not change. The session key
+   cannot withdraw or loosen rules.
+2. **FOMO rug buy refused.** Allowlist a token whose verdict is NO, or
+   paste a token that fails the sell simulation. `/buy` and the web buy
+   still submit the signed verdict. The transaction lands, the bot
+   replies with the reason and an OKLink link, and no funds move.
+3. **Clean buy allowed.** Allowlist Quantum Cat
+   `0x1ec639bd0da5b45b63f2939fc9b9bf3c36aa98bb` and buy a small amount
+   under the max. The vault takes the 30 bps fee and swaps through
+   Uniswap v2 Router02. The buy form shows the direct quote and the
+   quote after the fee.
+4. **Loosening needs the PQ key and 24 hours.** Load the owner backup,
+   queue a higher max buy, and watch the countdown. The new limits do
+   not apply until 24 hours pass. Cancel with the same owner key if you
+   do not want the change. Tightening and freezing stay instant.
+
+## Status
+
+The web app creates vaults on X Layer, deposits OKB, sets rules, issues
+session keys, and submits protected buys. The Telegram bot links with a
+one-time `/link <code>` and submits signed buys through the vault. The
+activity feed and proof strip read live events.
+
+The deployed factory at
+`0x0988B64281B7fbB8B25500989420f99Bb2534a40` already supports these
+flows. This change does not redeploy contracts.
+
 ## Known Limitations & Roadmap
 
-- **Vault creation is onchain only.** The web app generates and backs up
-  the owner key, but it does not yet send the transaction that creates a
-  vault with `VetoFactory.createAccount`. The vault dashboard shows a
-  sample vault.
-- **Telegram buys check policy first.** The bot checks tokens and asks
-  for a linked vault and session key; it does not yet submit signed buys
-  itself.
 - **No database connected in production yet.** Until Postgres is
-  connected, Telegram chat links and sponsorship counts are in memory.
+  connected, Telegram chat links, one-time codes and sponsorship counts
+  are in memory and do not survive across serverless instances.
 - **No daily loss limit.** Veto does not trust a PnL oracle.
 - **Verdicts are checks, not guarantees.** GoPlus coverage on X Layer is
   partial and is not the only hard-fail source. The sell check is an
@@ -389,6 +423,9 @@ LICENSE                           MIT
   be better served by an indexer.
 - **Unaudited.** Only owner authority is post-quantum; session,
   relayer and verdict keys are ECDSA.
+- **Relayer balance.** Sponsored buys need OKB on the relayer address.
+  After the first three sponsored trades, the web app can submit the
+  same buy with the user's wallet paying gas.
 
 ## License
 

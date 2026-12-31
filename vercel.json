@@ -6,7 +6,10 @@
       "maxDuration": 60
     },
     "app/api/telegram/route.ts": {
-      "maxDuration": 30
+      "maxDuration": 60
+    },
+    "app/api/activity/route.ts": {
+      "maxDuration": 60
     },
     "app/api/relay/route.ts": {
       "maxDuration": 30

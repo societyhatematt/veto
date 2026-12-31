@@ -1,0 +1,20 @@
+[profile.default]
+src = "contracts/src"
+test = "contracts/test"
+script = "contracts/script"
+out = "contracts/out"
+libs = ["lib"]
+optimizer = true
+optimizer_runs = 200
+via_ir = true
+solc_version = "0.8.28"
+evm_version = "cancun"
+ffi = false
+fs_permissions = [{ access = "read", path = "./contracts/vectors" }]
+
+[rpc_endpoints]
+xlayer = "https://rpc.xlayer.tech"
+
+[fmt]
+line_length = 120
+tab_width = 4

@@ -1,0 +1,14 @@
+node_modules
+.next
+out
+contracts/out
+contracts/cache
+cache
+broadcast
+.pglite
+.vercel
+.env
+.env.local
+*.log
+.DS_Store
+coverage

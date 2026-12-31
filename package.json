@@ -1,0 +1,29 @@
+{
+  "name": "veto",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "next build && node scripts/migrate.mjs",
+    "postdeploy:telegram": "node scripts/set-telegram-webhook.mjs",
+    "start": "next start --port 3000",
+    "test": "forge test && node scripts/verify-pq-live.mjs",
+    "test:contracts": "forge test",
+    "deploy:xlayer": "bash scripts/deploy.sh"
+  },
+  "dependencies": {
+    "@noble/post-quantum": "^0.8.2",
+    "next": "^15.5.31",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "viem": "^2.58.18"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^5.9.3"
+  }
+}

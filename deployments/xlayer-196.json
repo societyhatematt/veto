@@ -1,0 +1,12 @@
+{
+  "chainId": 196,
+  "rpcUrl": "https://rpc.xlayer.tech",
+  "explorer": "https://www.okx.com/web3/explorer/xlayer",
+  "factory": null,
+  "pqHarness": null,
+  "deployBlock": null,
+  "router": "0x182a927119d56008d921126764bf884221b10f59",
+  "wokb": "0xe538905cf8410324e03A5A23C1c177a474D59b2b",
+  "mlDsaPrecompile": "0x786c617965720000000000000000000000000100",
+  "feeBps": 30
+}

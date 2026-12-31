@@ -1,66 +1,168 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
+import { useRouter } from "next/navigation";
+import { useMemo, useState } from "react";
+import { encodeFunctionData, keccak256, parseEther, toBytes, type Address } from "viem";
 import { Logo } from "@/components/Logo";
+import { FACTORY_ABI } from "@/lib/abi";
+import { waitForReceipt } from "@/lib/client-rpc";
+import { factoryAddress } from "@/lib/config";
+import { saveOwnerSeeds, saveVault } from "@/lib/local-vault";
+import { generateOwnerKeys, hashPublicKey, type OwnerKeys } from "@/lib/pq";
+import { connectWallet, sendTransaction, type Eip1193 } from "@/lib/wallet";
 
-function toHex(bytes: Uint8Array) {
-  return "0x" + Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("");
+const QUANTUM_CAT = "0x1ec639bd0da5b45b63f2939fc9b9bf3c36aa98bb";
+const ACCOUNT_CREATED = keccak256(toBytes("AccountCreated(address,address,bytes32,bytes32)"));
+
+function downloadBackup(keys: OwnerKeys) {
+  const backupFile = {
+    warning: "This file is your Veto owner authority. Anyone with it can loosen rules after 24 hours. Veto never receives it.",
+    scheme: "ML-DSA-65",
+    ownerSeed: keys.ownerSeed,
+    ownerPublicKey: keys.ownerPublicKey,
+    backupSeed: keys.backupSeed,
+    backupPublicKey: keys.backupPublicKey,
+    createdAt: new Date().toISOString(),
+  };
+  const blob = new Blob([JSON.stringify(backupFile, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "veto-owner-backup.json";
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 export default function NewVaultPage() {
-  const [pub, setPub] = useState("");
-  const [backupPub, setBackupPub] = useState("");
+  const router = useRouter();
+  const [provider, setProvider] = useState<Eip1193 | null>(null);
+  const [wallet, setWallet] = useState("");
+  const [keys, setKeys] = useState<OwnerKeys | null>(null);
   const [downloaded, setDownloaded] = useState(false);
+  const [maxBuy, setMaxBuy] = useState("0.01");
+  const [dailyCap, setDailyCap] = useState("0.05");
+  const [smallCap, setSmallCap] = useState("0.02");
+  const [tokens, setTokens] = useState(QUANTUM_CAT);
+  const [sessionDays, setSessionDays] = useState("30");
+  const [deposit, setDeposit] = useState("0.02");
+  const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const factory = factoryAddress();
+  const tokenList = useMemo(
+    () =>
+      tokens
+        .split(/[\s,]+/)
+        .map((item) => item.trim())
+        .filter((item) => /^0x[0-9a-fA-F]{40}$/.test(item)),
+    [tokens],
+  );
+
+  async function onConnect() {
+    setError("");
+    try {
+      const connected = await connectWallet();
+      setProvider(connected.provider);
+      setWallet(connected.address);
+      setStatus(`Connected ${connected.address} on X Layer`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Wallet connection failed");
+    }
+  }
 
   function generate() {
     setError("");
     try {
-      const ownerSeed = crypto.getRandomValues(new Uint8Array(32));
-      const backupSeed = crypto.getRandomValues(new Uint8Array(32));
-      const owner = ml_dsa65.keygen(ownerSeed);
-      const backup = ml_dsa65.keygen(backupSeed);
-      const ownerPub = toHex(owner.publicKey);
-      const backupPublic = toHex(backup.publicKey);
-      setPub(ownerPub);
-      setBackupPub(backupPublic);
-
-      const backupFile = {
-        warning: "This file is your Veto owner authority. Anyone with it can loosen rules after 24 hours. Veto never receives it.",
-        scheme: "ML-DSA-65",
-        ownerSeed: toHex(ownerSeed),
-        ownerPublicKey: ownerPub,
-        backupSeed: toHex(backupSeed),
-        backupPublicKey: backupPublic,
-        createdAt: new Date().toISOString(),
-      };
-      const blob = new Blob([JSON.stringify(backupFile, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "veto-owner-backup.json";
-      a.click();
-      URL.revokeObjectURL(url);
+      const next = generateOwnerKeys();
+      setKeys(next);
+      downloadBackup(next);
+      saveOwnerSeeds(next.ownerSeed, next.backupSeed);
       setDownloaded(true);
-
-      localStorage.setItem(
-        "veto.demoVault",
-        JSON.stringify({
-          ownerPub,
-          backupPub: backupPublic,
-          maxBuy: "0.05",
-          dailyCap: "0.20",
-          createdAt: Date.now(),
-        }),
-      );
-      owner.secretKey.fill(0);
-      backup.secretKey.fill(0);
-      ownerSeed.fill(0);
-      backupSeed.fill(0);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Key generation failed");
+    }
+  }
+
+  async function create() {
+    setError("");
+    if (!provider || !wallet) {
+      setError("Connect OKX Wallet or another injected wallet first.");
+      return;
+    }
+    if (!keys) {
+      setError("Generate the owner key and download the backup first.");
+      return;
+    }
+    if (!factory) {
+      setError("Factory address is not configured.");
+      return;
+    }
+    if (!tokenList.length) {
+      setError("Add at least one token address to the allowlist.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const maxBuyWei = parseEther(maxBuy);
+      const dailyWei = parseEther(dailyCap);
+      const smallWei = parseEther(smallCap);
+      if (maxBuyWei === 0n || dailyWei < maxBuyWei || smallWei === 0n) {
+        throw new Error("Daily cap must be at least the max buy, and every limit must be above zero.");
+      }
+      const days = Math.max(1, Number(sessionDays) || 30);
+      const sessionExpiry = BigInt(Math.floor(Date.now() / 1000) + days * 86400);
+      const data = encodeFunctionData({
+        abi: FACTORY_ABI,
+        functionName: "createAccount",
+        args: [
+          hashPublicKey(keys.ownerPublicKey),
+          hashPublicKey(keys.backupPublicKey),
+          maxBuyWei,
+          dailyWei,
+          smallWei,
+          tokenList as Address[],
+          wallet as Address,
+          sessionExpiry,
+          true,
+        ],
+      });
+      setStatus("Confirm vault creation in your wallet…");
+      const hash = await sendTransaction(provider, { from: wallet, to: factory, data });
+      setStatus(`Waiting for ${hash}…`);
+      const receipt = await waitForReceipt(hash);
+      if (receipt.status !== "0x1") throw new Error("Vault creation reverted");
+      const created = receipt.logs.find((log) => log.topics[0]?.toLowerCase() === ACCOUNT_CREATED.toLowerCase());
+      const account = created?.topics[1] ? (`0x${created.topics[1].slice(-40)}` as Address) : null;
+      if (!account) throw new Error("Vault was created, but the account address was not in the receipt");
+
+      saveVault({
+        address: account.toLowerCase(),
+        createdBlock: Number.parseInt(receipt.blockNumber, 16),
+        creator: wallet.toLowerCase(),
+        ownerPublicKey: keys.ownerPublicKey,
+        backupPublicKey: keys.backupPublicKey,
+        ownerKeyHash: hashPublicKey(keys.ownerPublicKey),
+        backupKeyHash: hashPublicKey(keys.backupPublicKey),
+      });
+
+      const depositWei = deposit.trim() ? parseEther(deposit) : 0n;
+      if (depositWei > 0n) {
+        setStatus(`Vault ${account} created. Confirm the OKB deposit…`);
+        const depositHash = await sendTransaction(provider, {
+          from: wallet,
+          to: account,
+          value: "0x" + depositWei.toString(16),
+        });
+        const depositReceipt = await waitForReceipt(depositHash);
+        if (depositReceipt.status !== "0x1") throw new Error("Deposit reverted");
+      }
+      router.push("/vault");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Vault creation failed");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -70,31 +172,49 @@ export default function NewVaultPage() {
         <Link href="/"><Logo /></Link>
         <Link className="btn" href="/vault">Back to vault</Link>
       </header>
-      <h1 style={{ letterSpacing: "-0.04em", fontSize: 40 }}>Owner key</h1>
+      <h1 style={{ letterSpacing: "-0.04em", fontSize: 40 }}>Open a vault</h1>
       <p className="lede">
-        Veto generates an ML-DSA-65 keypair in this browser. The private seed is written only to the backup file you download.
-        It is never sent to the server.
+        Connect a wallet on X Layer, generate the ML-DSA-65 owner key in this browser, set the rules, and create the vault onchain.
+        The owner seed is written only to the backup file. It is never sent to the server.
       </p>
-      <div className="panel form">
-        <button className="btn btn-red" type="button" onClick={generate}>Generate key and download backup</button>
-        {error && <p className="small" style={{ color: "var(--red)" }}>{error}</p>}
-        {pub && (
+      <div className="panel form" style={{ maxWidth: 640 }}>
+        <button className="btn" type="button" onClick={onConnect}>
+          {wallet ? `Wallet ${wallet.slice(0, 6)}…${wallet.slice(-4)}` : "Connect OKX Wallet"}
+        </button>
+        <button className="btn btn-red" type="button" onClick={generate}>Generate owner key and download backup</button>
+        {keys && (
           <>
             <div>
               <div className="k">Owner public key</div>
-              <p className="small" style={{ wordBreak: "break-all" }}>{pub.slice(0, 42)}… ({(pub.length - 2) / 2} bytes)</p>
+              <p className="small" style={{ wordBreak: "break-all" }}>{keys.ownerPublicKey.slice(0, 42)}… ({(keys.ownerPublicKey.length - 2) / 2} bytes)</p>
             </div>
             <div>
               <div className="k">Backup public key</div>
-              <p className="small" style={{ wordBreak: "break-all" }}>{backupPub.slice(0, 42)}…</p>
+              <p className="small" style={{ wordBreak: "break-all" }}>{keys.backupPublicKey.slice(0, 42)}…</p>
             </div>
-            <p className="small">
-              {downloaded ? "Backup downloaded. Store it offline." : "Download the backup before leaving this page."}
-              {" "}Deploying the vault on X Layer happens after the factory address is set. Until then this key is ready, and the dashboard stays in demo mode.
-            </p>
-            <Link className="btn" href="/vault">Open vault dashboard</Link>
+            <p className="small">{downloaded ? "Backup downloaded. Store it offline." : "Download the backup before leaving this page."}</p>
           </>
         )}
+        <label className="k">Max per buy (OKB)</label>
+        <input value={maxBuy} onChange={(e) => setMaxBuy(e.target.value)} />
+        <label className="k">Daily spend cap (OKB)</label>
+        <input value={dailyCap} onChange={(e) => setDailyCap(e.target.value)} />
+        <label className="k">Small withdraw cap (OKB)</label>
+        <input value={smallCap} onChange={(e) => setSmallCap(e.target.value)} />
+        <label className="k">Token allowlist</label>
+        <input value={tokens} onChange={(e) => setTokens(e.target.value)} spellCheck={false} />
+        <p className="small">Default is Quantum Cat, used here as a live X Layer token, not an endorsement. Add more addresses separated by commas.</p>
+        <label className="k">Wallet session length (days)</label>
+        <input value={sessionDays} onChange={(e) => setSessionDays(e.target.value)} />
+        <p className="small">The connected wallet is the first session and guardian, so it can buy, tighten, and freeze. It cannot withdraw or loosen rules.</p>
+        <label className="k">Deposit after creation (OKB)</label>
+        <input value={deposit} onChange={(e) => setDeposit(e.target.value)} />
+        <button className="btn btn-red" type="button" onClick={create} disabled={busy}>
+          {busy ? "Working…" : "Create vault on X Layer"}
+        </button>
+        {status && <p className="small">{status}</p>}
+        {error && <p className="small" style={{ color: "var(--red)" }}>{error}</p>}
+        {wallet && <p className="small">Connected wallet pays gas. Factory {factory ?? "not set"}.</p>}
       </div>
     </div>
   );

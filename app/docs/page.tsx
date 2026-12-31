@@ -15,6 +15,7 @@ export default function DocsPage() {
         <p>Loosening limits, adding to an allowlist, and large withdrawals need the owner signature and a 24 hour delay. Tightening, freezing, and small withdrawals are instant. The owner can cancel a pending change.</p>
         <p>Post-quantum signatures prove who authorized an owner action. They do not prove a token is safe. The verdict signer is a separate, rotatable ECDSA key.</p>
         <p>Swap route for v1: Uniswap v2 Router02, native OKB through WOKB. A small fee is taken on each protected swap. The verdict page shows the direct quote and the quote after the fee.</p>
+        <p>Create a vault from the web app with OKX Wallet or another injected wallet on X Layer chain 196. Deposit OKB, then buy from the vault page or from Telegram after linking with a one-time <code>/link</code> code. A refused buy still lands onchain and moves no funds.</p>
       </div>
     </div>
   );

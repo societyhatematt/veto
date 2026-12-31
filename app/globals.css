@@ -159,6 +159,9 @@ input {
   border: 1px solid #5a3032; background: #1a1011; color: #f0c9cb;
   padding: 10px 12px; border-radius: 10px; font-size: 13px; margin-bottom: 14px;
 }
+.wallet-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; }
+label.btn { cursor: pointer; }
+.form label.k { margin-top: 4px; }
 .sticky-cta { display: none; }
 
 @media (max-width: 860px) {

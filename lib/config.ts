@@ -40,3 +40,12 @@ export function explorerTx(hash: string): string {
 export function explorerAddress(address: string): string {
   return `${EXPLORER}/evm/address/${address}`;
 }
+
+export function oklinkTx(hash: string): string {
+  return `https://www.oklink.com/xlayer/tx/${hash}`;
+}
+
+export function oklinkAddress(address: string): string {
+  return `https://www.oklink.com/xlayer/address/${address}`;
+}
+

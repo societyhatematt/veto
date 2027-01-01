@@ -1,17 +1,22 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { Logo } from "@/components/Logo";
 import { factoryAddress, feeBps } from "@/lib/config";
 import { okxAddress, oklinkAddress } from "@/lib/explorer";
 
+export const metadata: Metadata = {
+  title: "Veto docs — how the vault uses the chain",
+};
+
 export default function DocsPage() {
   const factory = factoryAddress() ?? "not configured";
   return (
-    <div className="wrap" style={{ paddingBottom: 60 }}>
+    <div className="wrap page">
       <header className="header">
         <Link href="/"><Logo /></Link>
-        <Link className="btn" href="/vault">Open vault</Link>
+        <Link className="btn" href="/vault">Vault</Link>
       </header>
-      <h1 style={{ letterSpacing: "-0.04em" }}>How Veto uses the chain</h1>
+      <h1 className="page-title">How Veto uses the chain</h1>
       <div className="panel" style={{ display: "grid", gap: 12 }}>
         <p>
           Factory: <code>{factory}</code>

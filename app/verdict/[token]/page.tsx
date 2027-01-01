@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { Logo } from "@/components/Logo";
 
 type Line = { key: string; label: string; value: string; status: string; source: string };
 type Verdict = {
@@ -34,25 +35,42 @@ function mark(status: string) {
   return "·";
 }
 
+function tokenTitle(verdict: Verdict) {
+  if (!verdict.symbol || verdict.symbol === verdict.name) return verdict.name;
+  return `${verdict.name} · ${verdict.symbol}`;
+}
+
 export default function VerdictReceipt() {
   const params = useParams<{ token: string }>();
   const token = params.token;
   const [verdict, setVerdict] = useState<Verdict | null>(null);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
+  const load = useCallback(() => {
     if (!/^0x[0-9a-fA-F]{40}$/.test(token)) {
       setError("Token must be a 20-byte address");
+      setLoading(false);
       return;
     }
+    setLoading(true);
+    setError("");
     fetch(`/api/verdict?token=${token}`)
       .then(async (r) => {
         const json = await r.json();
         if (!r.ok) throw new Error(json.error || "Verdict failed");
         setVerdict(json);
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "Verdict failed"));
+      .catch((err) => {
+        setVerdict(null);
+        setError(err instanceof Error ? err.message : "Verdict failed");
+      })
+      .finally(() => setLoading(false));
   }, [token]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
 
   const share = () => {
     const text = verdict
@@ -65,19 +83,37 @@ export default function VerdictReceipt() {
 
   return (
     <div className="receipt-page">
-      <div>
+      <div className="receipt-shell">
+        <div className="receipt-nav">
+          <Link href="/"><Logo /></Link>
+          <Link className="btn" href="/verdict">Check another token</Link>
+        </div>
         <article className="receipt">
-          <div style={{ display: "flex", justifyContent: "space-between" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
             <h1>veto · verdict</h1>
-            <span>{new Date().toISOString().slice(11, 16)} UTC</span>
+            <span>Checked {new Date().toISOString().slice(11, 16)} UTC</span>
           </div>
           <hr className="dash" />
           <p style={{ margin: 0, fontSize: 13 }}>
-            {verdict ? `${verdict.name} · ${verdict.symbol}` : "…"} · X Layer · {token.slice(0, 6)}…{token.slice(-4)}
+            {verdict ? tokenTitle(verdict) : "Reading token"} · X Layer · {token.slice(0, 6)}…{token.slice(-4)}
           </p>
           <hr className="dash" />
-          {error && <p className="fail">{error}</p>}
-          {!verdict && !error && <p>Reading chain, liquidity, and sell simulation…</p>}
+          {error && (
+            <div>
+              <p className="fail" role="alert">{error}</p>
+              <button className="btn" type="button" onClick={load} style={{ marginTop: 8, color: "#1a1916", borderColor: "#b9b3a8" }}>
+                Try again
+              </button>
+            </div>
+          )}
+          {loading && !error && (
+            <div aria-live="polite">
+              <p>Reading chain, liquidity, and sell simulation…</p>
+              <div className="skeleton" />
+              <div className="skeleton" />
+              <div className="skeleton short" />
+            </div>
+          )}
           {verdict?.lines.map((line) => (
             <div key={line.key}>
               <div className="rline">
@@ -110,7 +146,7 @@ export default function VerdictReceipt() {
             </>
           )}
         </article>
-        <div className="receipt-actions" style={{ width: "min(420px, 100%)" }}>
+        <div className="receipt-actions">
           <button className="btn" type="button" onClick={share}>Share on X</button>
           <Link className="btn btn-red" href="/vault/new">Protect my wallet</Link>
         </div>

@@ -49,6 +49,7 @@ export default function NewVaultPage() {
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [storedBackup, setStoredBackup] = useState(false);
 
   const factory = factoryAddress();
   const tokenList = useMemo(
@@ -93,6 +94,10 @@ export default function NewVaultPage() {
     }
     if (!keys) {
       setError("Generate the owner key and download the backup first.");
+      return;
+    }
+    if (!storedBackup) {
+      setError("Confirm that you stored the backup file offline.");
       return;
     }
     if (!factory) {
@@ -166,54 +171,92 @@ export default function NewVaultPage() {
     }
   }
 
+  const canCreate = Boolean(wallet && keys && storedBackup && !busy);
+
   return (
-    <div className="wrap" style={{ paddingBottom: 60 }}>
+    <div className="wrap page">
       <header className="header">
         <Link href="/"><Logo /></Link>
         <Link className="btn" href="/vault">Back to vault</Link>
       </header>
-      <h1 style={{ letterSpacing: "-0.04em", fontSize: 40 }}>Open a vault</h1>
+      <h1 className="page-title">Open a vault</h1>
       <p className="lede">
-        Connect a wallet on X Layer, generate the ML-DSA-65 owner key in this browser, set the rules, and create the vault onchain.
+        Connect a wallet on X Layer, generate the owner key in this browser, set the rules, and create the vault onchain.
         The owner seed is written only to the backup file. It is never sent to the server.
       </p>
-      <div className="panel form" style={{ maxWidth: 640 }}>
-        <button className="btn" type="button" onClick={onConnect}>
-          {wallet ? `Wallet ${wallet.slice(0, 6)}…${wallet.slice(-4)}` : "Connect OKX Wallet"}
-        </button>
-        <button className="btn btn-red" type="button" onClick={generate}>Generate owner key and download backup</button>
-        {keys && (
-          <>
-            <div>
-              <div className="k">Owner public key</div>
-              <p className="small" style={{ wordBreak: "break-all" }}>{keys.ownerPublicKey.slice(0, 42)}… ({(keys.ownerPublicKey.length - 2) / 2} bytes)</p>
+      <div className="steps" style={{ maxWidth: 640 }}>
+        <section className="step">
+          <div className="step-num">Step 1</div>
+          <h2>Connect a wallet</h2>
+          <p className="small">Use OKX Wallet or another injected wallet on X Layer chain 196. The wallet pays gas and becomes the first session.</p>
+          <button className={`btn ${wallet ? "" : "btn-red"}`} type="button" onClick={onConnect}>
+            {wallet ? `Wallet ${wallet.slice(0, 6)}…${wallet.slice(-4)}` : "Connect OKX Wallet"}
+          </button>
+        </section>
+
+        <section className="step">
+          <div className="step-num">Step 2</div>
+          <h2>Generate the owner key</h2>
+          <p className="small">This creates an ML-DSA-65 owner key and a backup key. Anyone with the backup file can loosen rules after 24 hours.</p>
+          <button className={`btn ${wallet && !keys ? "btn-red" : ""}`} type="button" onClick={generate}>
+            Generate owner key and download backup
+          </button>
+          {keys && (
+            <div className="stack" style={{ marginTop: 12 }}>
+              <div>
+                <div className="k">Owner public key</div>
+                <p className="small addr">{keys.ownerPublicKey.slice(0, 42)}… ({(keys.ownerPublicKey.length - 2) / 2} bytes)</p>
+              </div>
+              <div>
+                <div className="k">Backup public key</div>
+                <p className="small addr">{keys.backupPublicKey.slice(0, 42)}…</p>
+              </div>
+              <p className="small">{downloaded ? "Backup downloaded. Store it offline." : "Download the backup before leaving this page."}</p>
+              <label className="check">
+                <input type="checkbox" checked={storedBackup} onChange={(e) => setStoredBackup(e.target.checked)} />
+                <span>I stored the backup file offline.</span>
+              </label>
             </div>
-            <div>
-              <div className="k">Backup public key</div>
-              <p className="small" style={{ wordBreak: "break-all" }}>{keys.backupPublicKey.slice(0, 42)}…</p>
+          )}
+        </section>
+
+        <section className="step">
+          <div className="step-num">Step 3</div>
+          <h2>Set the rules and create</h2>
+          <div className="form">
+            <div className="field">
+              <label htmlFor="max-buy">Max per buy (OKB)</label>
+              <input id="max-buy" value={maxBuy} onChange={(e) => setMaxBuy(e.target.value)} inputMode="decimal" />
             </div>
-            <p className="small">{downloaded ? "Backup downloaded. Store it offline." : "Download the backup before leaving this page."}</p>
-          </>
-        )}
-        <label className="k">Max per buy (OKB)</label>
-        <input value={maxBuy} onChange={(e) => setMaxBuy(e.target.value)} />
-        <label className="k">Daily spend cap (OKB)</label>
-        <input value={dailyCap} onChange={(e) => setDailyCap(e.target.value)} />
-        <label className="k">Small withdraw cap (OKB)</label>
-        <input value={smallCap} onChange={(e) => setSmallCap(e.target.value)} />
-        <label className="k">Token allowlist</label>
-        <input value={tokens} onChange={(e) => setTokens(e.target.value)} spellCheck={false} />
-        <p className="small">Default is Quantum Cat, used here as a live X Layer token, not an endorsement. Add more addresses separated by commas.</p>
-        <label className="k">Wallet session length (days)</label>
-        <input value={sessionDays} onChange={(e) => setSessionDays(e.target.value)} />
-        <p className="small">The connected wallet is the first session and guardian, so it can buy, tighten, and freeze. It cannot withdraw or loosen rules.</p>
-        <label className="k">Deposit after creation (OKB)</label>
-        <input value={deposit} onChange={(e) => setDeposit(e.target.value)} />
-        <button className="btn btn-red" type="button" onClick={create} disabled={busy}>
-          {busy ? "Working…" : "Create vault on X Layer"}
-        </button>
-        {status && <p className="small">{status}</p>}
-        {error && <p className="small" style={{ color: "var(--red)" }}>{error}</p>}
+            <div className="field">
+              <label htmlFor="daily-cap">Daily spend cap (OKB)</label>
+              <input id="daily-cap" value={dailyCap} onChange={(e) => setDailyCap(e.target.value)} inputMode="decimal" />
+            </div>
+            <div className="field">
+              <label htmlFor="small-cap">Small withdraw cap (OKB)</label>
+              <input id="small-cap" value={smallCap} onChange={(e) => setSmallCap(e.target.value)} inputMode="decimal" />
+            </div>
+            <div className="field">
+              <label htmlFor="allowlist">Token allowlist</label>
+              <input id="allowlist" value={tokens} onChange={(e) => setTokens(e.target.value)} spellCheck={false} />
+            </div>
+            <p className="small">Default is Quantum Cat, used here as a live X Layer token, not an endorsement. Add more addresses separated by commas.</p>
+            <div className="field">
+              <label htmlFor="session-days">Wallet session length (days)</label>
+              <input id="session-days" value={sessionDays} onChange={(e) => setSessionDays(e.target.value)} inputMode="numeric" />
+            </div>
+            <p className="small">The connected wallet is the first session and guardian, so it can buy, tighten, and freeze. It cannot withdraw or loosen rules.</p>
+            <div className="field">
+              <label htmlFor="deposit-after">Deposit after creation (OKB)</label>
+              <input id="deposit-after" value={deposit} onChange={(e) => setDeposit(e.target.value)} inputMode="decimal" />
+            </div>
+            <button className="btn btn-red" type="button" onClick={create} disabled={!canCreate}>
+              {busy ? "Working…" : "Create vault on X Layer"}
+            </button>
+          </div>
+        </section>
+        {status && <p className="small" role="status">{status}</p>}
+        {error && <p className="small" style={{ color: "var(--red)" }} role="alert">{error}</p>}
         {wallet && <p className="small">Connected wallet pays gas. Factory {factory ?? "not set"}.</p>}
       </div>
     </div>

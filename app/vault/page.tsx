@@ -36,7 +36,7 @@ import { hashPublicKey, publicKeyFromSeed } from "@/lib/pq";
 import { PENDING_KINDS } from "@/lib/reasons";
 import { connectWallet, sendTransaction, type Eip1193 } from "@/lib/wallet";
 import { TxLink } from "@/components/TxLink";
-import { Disclaimer } from "@/components/Disclaimer";
+import { demoVaultAddress } from "@/lib/config";
 
 type VaultState = {
   account: string;
@@ -94,6 +94,10 @@ export default function VaultPage() {
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [vaultLoading, setVaultLoading] = useState(false);
+  const [vaultError, setVaultError] = useState("");
+  const [activityLoading, setActivityLoading] = useState(false);
+  const [activityError, setActivityError] = useState("");
 
   const [deposit, setDeposit] = useState("0.02");
   const [buyToken, setBuyToken] = useState("0x1ec639bd0da5b45b63f2939fc9b9bf3c36aa98bb");
@@ -113,13 +117,33 @@ export default function VaultPage() {
   const [readOnly, setReadOnly] = useState(false);
 
   const refresh = useCallback(async (address: string, fromBlock?: number) => {
-    const vaultRes = await fetch(`/api/vault?account=${address}`);
-    const vaultJson = await vaultRes.json();
-    if (!vaultRes.ok) throw new Error(vaultJson.error || "Could not read vault");
-    setVault(vaultJson);
-    const activityRes = await fetch(`/api/activity?account=${address}${fromBlock ? `&fromBlock=${fromBlock}` : ""}`);
-    const activityJson = await activityRes.json();
-    if (activityRes.ok) setActivity(activityJson.items ?? []);
+    setVaultLoading(true);
+    setVaultError("");
+    try {
+      const vaultRes = await fetch(`/api/vault?account=${address}`);
+      const vaultJson = await vaultRes.json();
+      if (!vaultRes.ok) throw new Error(vaultJson.error || "Could not read vault");
+      setVault(vaultJson);
+      setActivityLoading(true);
+      setActivityError("");
+      try {
+        const activityRes = await fetch(`/api/activity?account=${address}${fromBlock ? `&fromBlock=${fromBlock}` : ""}`);
+        const activityJson = await activityRes.json().catch(() => ({}));
+        if (activityRes.ok) setActivity(activityJson.items ?? []);
+        else setActivityError(activityJson.error || "Could not read vault activity");
+      } catch {
+        setActivityError("Could not read vault activity");
+      } finally {
+        setActivityLoading(false);
+      }
+    } catch (err) {
+      setVault(null);
+      setVaultError(err instanceof Error ? err.message : "Could not load vault");
+      setActivityLoading(false);
+      throw err;
+    } finally {
+      setVaultLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -181,6 +205,10 @@ export default function VaultPage() {
   const pct = vault?.pendingKind
     ? Math.min(100, ((24 * 3600000 - pendingLeft) / (24 * 3600000)) * 100)
     : 0;
+
+  const writesLocked = readOnly || busy;
+  const demoAddress = demoVaultAddress()?.toLowerCase() ?? "";
+  const isDemoVault = Boolean(local?.address && demoAddress && local.address === demoAddress);
 
   const spentPct = useMemo(() => {
     if (!vault) return 0;
@@ -380,12 +408,14 @@ export default function VaultPage() {
   }
 
   async function onFreeze() {
+    if (!window.confirm("Freeze stops buys immediately. Unfreeze waits 24 hours and needs the owner key.")) return;
     await run("Freezing vault…", async () => {
       await sendVaultTx(encodeFunctionData({ abi: ACCOUNT_ABI, functionName: "freeze" }));
     });
   }
 
   async function onRemoveToken(token: string) {
+    if (!window.confirm(`Remove ${token} from the allowlist?`)) return;
     await run("Removing token…", async () => {
       await sendVaultTx(encodeFunctionData({ abi: ACCOUNT_ABI, functionName: "removeToken", args: [token as Address] }));
     });
@@ -433,6 +463,7 @@ export default function VaultPage() {
   }
 
   async function onLoosen() {
+    if (!window.confirm("Queue a loosen? It waits 24 hours. The owner key can cancel.")) return;
     await run("Queueing loosen with owner key…", async () => {
       if (!local || !vault) throw new Error("Vault is not loaded");
       const seed = requireOwner();
@@ -462,6 +493,7 @@ export default function VaultPage() {
   }
 
   async function onLargeWithdraw() {
+    if (!window.confirm("Queue a large withdraw? It waits 24 hours. The owner key can cancel.")) return;
     await run("Queueing large withdraw…", async () => {
       if (!local || !vault) throw new Error("Vault is not loaded");
       const seed = requireOwner();
@@ -496,7 +528,7 @@ export default function VaultPage() {
   return (
     <div className="shell">
       <aside className="side">
-        <Logo />
+        <Link href="/"><Logo /></Link>
         <p className="small">Protected vault on X Layer</p>
         <Link className="active" href="/vault">Vault</Link>
         <a href="#activity">Activity</a>
@@ -507,12 +539,17 @@ export default function VaultPage() {
         <p className="small" style={{ marginTop: 40 }}>© 2026 Veto Systems</p>
       </aside>
       <main className="main">
+        <div className="vault-mobile-brand">
+          <Link href="/"><Logo /></Link>
+        </div>
         {readOnly && (
           <div className="banner">
             Read-only view of vault {local?.address}. This page does not load an owner key. A session key cannot withdraw. Withdrawals need the owner ML-DSA-65 signature, and a bad signature reverts.
+            {isDemoVault ? " This is the labeled team demo vault, not a user vault." : ""}
           </div>
         )}
-        <nav className="vault-mobile-nav">
+        <nav className="vault-mobile-nav" aria-label="Vault">
+          <Link href="/">Home</Link>
           <a href="#rules">Rules</a>
           <a href="#activity">Activity</a>
           <a href="#keys">Keys</a>
@@ -536,14 +573,20 @@ export default function VaultPage() {
           </label>
           <span className="small">{ownerReady ? "Owner key loaded in this tab" : "Owner key not loaded"}</span>
         </div>
+        {(status || error) && (
+          <p className={`live-status ${error ? "error" : ""}`} role={error ? "alert" : "status"}>{error || status}</p>
+        )}
 
         {!local && (
-          <div className="panel" style={{ marginBottom: 14 }}>
+          <div className="empty-state" style={{ marginBottom: 14 }}>
             <div className="k">No vault loaded</div>
             <p className="small">Create a vault on X Layer, or paste an existing vault address.</p>
             <div className="form">
-              <input value={lookup} onChange={(e) => setLookup(e.target.value)} placeholder="0x vault address" spellCheck={false} />
-              <div style={{ display: "flex", gap: 8 }}>
+              <div className="field">
+                <label htmlFor="vault-lookup">Vault address</label>
+                <input id="vault-lookup" value={lookup} onChange={(e) => setLookup(e.target.value)} placeholder="0x vault address" spellCheck={false} />
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 <Link className="btn btn-red" href="/vault/new">Create vault</Link>
                 <button className="btn" type="button" onClick={onLookup}>Load vault</button>
               </div>
@@ -551,21 +594,32 @@ export default function VaultPage() {
           </div>
         )}
 
-        {local && (
+        {local && vaultLoading && !vault && (
+          <div className="loading-state" role="status">Reading vault on X Layer…</div>
+        )}
+
+        {local && vaultError && !vault && (
+          <div className="error-state" role="alert">
+            <p>{vaultError}</p>
+            <button className="btn" type="button" onClick={() => refresh(local.address, local.createdBlock).catch(() => undefined)}>Try again</button>
+          </div>
+        )}
+
+        {local && vault && (
           <>
-            <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start" }}>
+            <div className="vault-head">
               <div>
-                <div className="k">Your vault</div>
-                <h1 style={{ margin: "6px 0", fontSize: 40, letterSpacing: "-0.04em" }}>{okb(vault?.balanceWei)} OKB</h1>
-                <p className="small">
+                <div className="k">{isDemoVault ? "Team demo vault" : "Your vault"}</div>
+                <h1>{okb(vault.balanceWei)} OKB</h1>
+                <p className="small addr">
                   <a href={`https://www.oklink.com/xlayer/address/${local.address}`} target="_blank" rel="noreferrer">{local.address}</a>
-                  {vault?.frozen ? " · frozen" : " · live"}
-                  {vault?.pendingKind ? ` · pending ${PENDING_KINDS[vault.pendingKind]}` : " · no pending change"}
+                  {vault.frozen ? " · frozen" : " · live"}
+                  {vault.pendingKind ? ` · pending ${PENDING_KINDS[vault.pendingKind]}` : " · no pending change"}
                 </p>
               </div>
-              <div style={{ display: "flex", gap: 8 }}>
-                <button className="btn" type="button" onClick={onSmallWithdraw} disabled={busy}>Small withdraw</button>
-                <button className="btn" type="button" style={{ color: "var(--red)", borderColor: "#5a3032" }} onClick={onFreeze} disabled={busy}>Freeze</button>
+              <div className="vault-actions">
+                <button className="btn" type="button" onClick={onSmallWithdraw} disabled={writesLocked}>Small withdraw</button>
+                <button className="btn btn-danger" type="button" onClick={onFreeze} disabled={writesLocked}>Freeze</button>
               </div>
             </div>
 
@@ -583,23 +637,35 @@ export default function VaultPage() {
                 <div className="row"><span>Small withdraw cap</span><span>{okb(vault?.withdrawnToday)} / {okb(vault?.smallWithdrawCap)} OKB</span></div>
                 <div className="row" style={{ display: "block" }}>
                   <span>Allowlist</span>
+                  {(vault?.tokens ?? []).length === 0 && <p className="small">No tokens on the allowlist.</p>}
                   {(vault?.tokens ?? []).map((token) => (
                     <div key={token} className="row">
-                      <span className="small">{token}</span>
-                      <button className="btn" type="button" onClick={() => onRemoveToken(token)} disabled={busy}>Remove</button>
+                      <span className="small addr">{token}</span>
+                      <button className="btn" type="button" onClick={() => onRemoveToken(token)} disabled={writesLocked}>Remove</button>
                     </div>
                   ))}
                 </div>
                 <div className="form" style={{ marginTop: 12 }}>
-                  <input value={tightenMax} onChange={(e) => setTightenMax(e.target.value)} placeholder={`Tighten max buy (${okb(vault?.maxBuy)})`} />
-                  <input value={tightenDaily} onChange={(e) => setTightenDaily(e.target.value)} placeholder={`Tighten daily cap (${okb(vault?.dailySpendCap)})`} />
-                  <input value={tightenSmall} onChange={(e) => setTightenSmall(e.target.value)} placeholder={`Tighten small withdraw (${okb(vault?.smallWithdrawCap)})`} />
-                  <button className="btn" type="button" onClick={onTighten} disabled={busy}>Tighten instantly</button>
+                  <div className="field">
+                    <label htmlFor="tighten-max">Tighten max buy (OKB)</label>
+                    <input id="tighten-max" value={tightenMax} onChange={(e) => setTightenMax(e.target.value)} placeholder={okb(vault?.maxBuy)} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="tighten-daily">Tighten daily cap (OKB)</label>
+                    <input id="tighten-daily" value={tightenDaily} onChange={(e) => setTightenDaily(e.target.value)} placeholder={okb(vault?.dailySpendCap)} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="tighten-small">Tighten small withdraw (OKB)</label>
+                    <input id="tighten-small" value={tightenSmall} onChange={(e) => setTightenSmall(e.target.value)} placeholder={okb(vault?.smallWithdrawCap)} />
+                  </div>
+                  <button className="btn" type="button" onClick={onTighten} disabled={writesLocked}>Tighten instantly</button>
                 </div>
               </div>
               <div className="panel" id="activity">
                 <div className="k">Activity</div>
-                {activity.length === 0 && <p className="small">No vault events yet. Refusals and protected buys appear here from X Layer logs.</p>}
+                {activityLoading && <p className="small" role="status">Reading vault activity…</p>}
+                {activityError && <p className="small" role="alert">{activityError}</p>}
+                {!activityLoading && !activityError && activity.length === 0 && <p className="small">No vault events yet. Refusals and protected buys appear here from X Layer logs.</p>}
                 {activity.map((item) => (
                   <div className="feed-item" key={item.txHash + item.title}>
                     <div className={item.kind === "refused" ? "tag-no" : item.kind === "allowed" ? "tag-ok" : "k"}>{item.title}</div>
@@ -613,16 +679,25 @@ export default function VaultPage() {
               <div className="panel">
                 <div className="k">Deposit and buy</div>
                 <div className="form">
-                  <input value={deposit} onChange={(e) => setDeposit(e.target.value)} placeholder="Deposit OKB" />
-                  <button className="btn" type="button" onClick={onDeposit} disabled={busy}>Deposit OKB</button>
-                  <input value={buyToken} onChange={(e) => setBuyToken(e.target.value)} spellCheck={false} />
-                  <input value={buyAmount} onChange={(e) => setBuyAmount(e.target.value)} placeholder="Buy amount in OKB" />
+                  <div className="field">
+                    <label htmlFor="deposit-okb">Deposit OKB</label>
+                    <input id="deposit-okb" value={deposit} onChange={(e) => setDeposit(e.target.value)} />
+                  </div>
+                  <button className="btn" type="button" onClick={onDeposit} disabled={writesLocked}>Deposit OKB</button>
+                  <div className="field">
+                    <label htmlFor="buy-token">Token to buy</label>
+                    <input id="buy-token" value={buyToken} onChange={(e) => setBuyToken(e.target.value)} spellCheck={false} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="buy-amount">Buy amount in OKB</label>
+                    <input id="buy-amount" value={buyAmount} onChange={(e) => setBuyAmount(e.target.value)} />
+                  </div>
                   {quote && (
                     <p className="small">
                       Routed quote vs direct · {quote.amountInOkb ?? buyAmount} OKB · fee {quote.feeBps} bps ({okb(quote.feeWei)} OKB) · direct {quote.directOutTokens ?? "unavailable"} tokens · after fee {quote.routedOutTokens ?? "unavailable"} tokens
                     </p>
                   )}
-                  <button className="btn btn-red" type="button" onClick={onBuy} disabled={busy}>Protected buy</button>
+                  <button className="btn btn-red" type="button" onClick={onBuy} disabled={writesLocked}>Protected buy</button>
                   <p className="small">A refused buy still lands as a Refused transaction. No funds move. The first trades can use sponsored gas.</p>
                 </div>
               </div>
@@ -631,20 +706,22 @@ export default function VaultPage() {
                 {vault?.pendingKind ? (
                   <>
                     <p>{PENDING_KINDS[vault.pendingKind]}</p>
-                    <div className="ring" style={{ background: `conic-gradient(var(--red) 0 ${pct}%, #2a2a2d 0)` }}>
-                      <span>{pendingLeft === 0 ? "ready" : `${hh}:${mm}:${ss}`}</span>
+                    <div className="pending-meter">
+                      <div className="k">{pendingLeft === 0 ? "Ready to execute" : "Time remaining"}</div>
+                      <strong>{pendingLeft === 0 ? "ready" : `${hh}:${mm}:${ss}`}</strong>
+                      <div className="bar"><span style={{ width: `${pct}%` }} /></div>
                     </div>
                     <p className="small">24h timelock. Cancel needs the ML-DSA owner key.</p>
-                    <div style={{ display: "flex", gap: 8 }}>
-                      <button className="btn" type="button" onClick={onCancel} disabled={busy}>Cancel with PQ key</button>
-                      <button className="btn" type="button" onClick={onExecute} disabled={busy || pendingLeft > 0}>Execute</button>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button className="btn" type="button" onClick={onCancel} disabled={writesLocked}>Cancel with PQ key</button>
+                      <button className="btn" type="button" onClick={onExecute} disabled={writesLocked || pendingLeft > 0}>Execute</button>
                     </div>
                   </>
                 ) : (
                   <p className="small">No pending change. Loosening rules or a large withdrawal starts a 24 hour wait.</p>
                 )}
                 {vault?.frozen && (
-                  <button className="btn" type="button" onClick={onUnfreeze} disabled={busy} style={{ marginTop: 10 }}>Queue unfreeze with PQ key</button>
+                  <button className="btn" type="button" onClick={onUnfreeze} disabled={writesLocked} style={{ marginTop: 10 }}>Queue unfreeze with PQ key</button>
                 )}
               </div>
             </div>
@@ -653,15 +730,35 @@ export default function VaultPage() {
               <div className="panel">
                 <div className="k">Loosen or withdraw</div>
                 <div className="form">
-                  <input value={loosenMax} onChange={(e) => setLoosenMax(e.target.value)} placeholder="New max buy OKB" />
-                  <input value={loosenDaily} onChange={(e) => setLoosenDaily(e.target.value)} placeholder="New daily cap OKB" />
-                  <input value={loosenSmall} onChange={(e) => setLoosenSmall(e.target.value)} placeholder="New small withdraw cap OKB" />
-                  <input value={addToken} onChange={(e) => setAddToken(e.target.value)} placeholder="Token to add after 24h" spellCheck={false} />
-                  <button className="btn" type="button" onClick={onLoosen} disabled={busy}>Queue loosen with PQ key</button>
-                  <input value={withdrawTo} onChange={(e) => setWithdrawTo(e.target.value)} placeholder="Withdraw to" spellCheck={false} />
-                  <input value={withdrawAmount} onChange={(e) => setWithdrawAmount(e.target.value)} placeholder="Withdraw amount OKB" />
-                  <button className="btn" type="button" onClick={onSmallWithdraw} disabled={busy}>Instant small withdraw</button>
-                  <button className="btn" type="button" onClick={onLargeWithdraw} disabled={busy}>Queue large withdraw</button>
+                  <div className="field">
+                    <label htmlFor="loosen-max">New max buy (OKB)</label>
+                    <input id="loosen-max" value={loosenMax} onChange={(e) => setLoosenMax(e.target.value)} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="loosen-daily">New daily cap (OKB)</label>
+                    <input id="loosen-daily" value={loosenDaily} onChange={(e) => setLoosenDaily(e.target.value)} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="loosen-small">New small withdraw cap (OKB)</label>
+                    <input id="loosen-small" value={loosenSmall} onChange={(e) => setLoosenSmall(e.target.value)} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="add-token">Token to add after 24h</label>
+                    <input id="add-token" value={addToken} onChange={(e) => setAddToken(e.target.value)} spellCheck={false} />
+                  </div>
+                  <button className="btn" type="button" onClick={onLoosen} disabled={writesLocked}>Queue loosen with PQ key</button>
+                  <p className="small inline-help">Loosening waits 24 hours. Tightening is instant. The owner key can cancel a pending change.</p>
+                  <div className="field">
+                    <label htmlFor="withdraw-to">Withdraw to</label>
+                    <input id="withdraw-to" value={withdrawTo} onChange={(e) => setWithdrawTo(e.target.value)} spellCheck={false} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="withdraw-amount">Withdraw amount (OKB)</label>
+                    <input id="withdraw-amount" value={withdrawAmount} onChange={(e) => setWithdrawAmount(e.target.value)} />
+                  </div>
+                  <button className="btn" type="button" onClick={onSmallWithdraw} disabled={writesLocked}>Instant small withdraw</button>
+                  <button className="btn" type="button" onClick={onLargeWithdraw} disabled={writesLocked}>Queue large withdraw</button>
+                  <p className="small inline-help">Small withdraws are instant up to the small withdraw cap. Larger amounts wait 24 hours.</p>
                 </div>
               </div>
               <div className="panel" id="keys">
@@ -670,8 +767,8 @@ export default function VaultPage() {
                 <div className="row"><span>Wallet session</span><span className="muted">{wallet ? short(wallet) : "connect wallet"}</span></div>
                 <div className="row"><span>Phone session</span><span className="muted">{phone ? short(phone.address) : "not issued"}</span></div>
                 <div className="form" style={{ marginTop: 12 }}>
-                  <button className="btn" type="button" onClick={onPhoneSession} disabled={busy}>Issue phone session</button>
-                  <button className="btn" type="button" onClick={onTelegramLink} disabled={busy}>Issue Telegram session and code</button>
+                  <button className="btn" type="button" onClick={onPhoneSession} disabled={writesLocked}>Issue phone session</button>
+                  <button className="btn" type="button" onClick={onTelegramLink} disabled={writesLocked}>Issue Telegram session and code</button>
                   {linkInfo && (
                     <p className="small">
                       Send <b>{linkInfo.command}</b> to @VetoVaultBot. Session {linkInfo.sessionAddress}. Code expires in 30 minutes.
@@ -684,10 +781,6 @@ export default function VaultPage() {
           </>
         )}
 
-        {(status || error) && (
-          <p className="small" style={{ marginTop: 16, color: error ? "var(--red)" : "var(--muted)" }}>{error || status}</p>
-        )}
-        <Disclaimer />
       </main>
     </div>
   );

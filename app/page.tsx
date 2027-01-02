@@ -83,7 +83,7 @@ export default function HomePage() {
 
   const live = Boolean(proof?.live);
   const fees =
-    !live || proof?.feesWei == null
+    proof?.feesWei == null
       ? "—"
       : `${(Number(proof.feesWei) / 1e18).toFixed(7).replace(/0+$/, "").replace(/\.$/, "")} OKB`;
 

@@ -1,5 +1,7 @@
 # Veto
 
+[![CI](https://github.com/societyhatematt/veto/actions/workflows/ci.yml/badge.svg)](https://github.com/societyhatematt/veto/actions/workflows/ci.yml)
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](LICENSE)
 [![Chain](https://img.shields.io/badge/X%20Layer-196-E5484D.svg)](https://web3.okx.com/explorer/x-layer)
 [![PQ](https://img.shields.io/badge/ML--DSA--65-precompile-E5484D.svg)](https://github.com/okx/xlayer-sdk)
